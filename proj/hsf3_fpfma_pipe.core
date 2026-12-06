@@ -1,5 +1,5 @@
 CAPI=2:
-name: hasunosora:arith:fpfma_pipe:0.2
+name: hasunosora:arith:fpfma_pipe:0.3
 description: Pipelined Parameterized Precision Floating Point Fused Multiply-Adder (FMA)
 
 filesets:

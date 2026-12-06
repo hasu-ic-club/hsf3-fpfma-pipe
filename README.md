@@ -5,6 +5,11 @@ It can be configured to support various floating point formats by adjusting the 
 
 This IP is pipelined to achieve high throughput, making it suitable for applications requiring fast floating point arithmetic operations.
 
+## Update at Dec 7, 2026
+We add a new option parameter (boolean) to enable user to enable the control signal registers in last stage pipeline.
+This will increases the area but breaks the path of 
+the READY signal that can improves the timing of cascaded computation module chain.
+
 ## Update at PM, Nov 25, 2026
 Use new exact zero determination logic. 
 The AALU check only higher bits quality and check all-zero only on product's lower bits for exact zero determination. This avoid the large comparator and reduce the area.

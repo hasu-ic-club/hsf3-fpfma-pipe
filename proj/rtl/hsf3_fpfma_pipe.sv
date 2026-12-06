@@ -22,24 +22,35 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 0.2
-// VERSION DESCRIPTION: Multiplier Pipeline Optimized Edition
+// RELEASE VERSION: 0.3
+// VERSION DESCRIPTION: Control signal registers can be enabled in last stage pipeline
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
 // 0.1        O. Tsusaki    2026/11/23    First Edition
 // 0.2        O. Tsusaki    2026/11/24    Multiplier Pipeline Optimized Edition
+// 0.3        O. Tsusaki    2026/12/07    Add a option in parameter to enable
+//                                        user to enable control signal registers
+//                                        in last stage pipeline to improve
+//                                        the timing in long cascade chain.
 //
 //-------------------------------------------------------------------------
 // PURPOSE: Pipelined floating-point fused multipy-adder (FMA)
 //
 //-------------------------------------------------------------------------
 // PARAMETERS:
-// PARAMETER NAME  RANGE           DESCRIPTION             DEFAULT VALUE
-// EXPONENT_WIDTH  1-32            Exponent bit width      8
-// MANTISSA_WIDTH  1-128           Mantissa bit width      23
-// FP_ROUND_MODE   fp_round_mode_s Floating point rounding FP_ROUND_MODE_TIES_TO_EVEN
-//                                 mode
+// PARAMETER NAME    RANGE           DESCRIPTION                    DEFAULT VALUE
+// EXPONENT_WIDTH    1-32            Exponent bit width             8
+// MANTISSA_WIDTH    1-128           Mantissa bit width             23
+// FP_ROUND_MODE     fp_round_mode_s Floating point rounding        FP_ROUND_MODE_TIES_TO_EVEN
+//                                   mode
+// EN_LAST_CTRL_PIPE BOOL_FALSE/     Enable or disable the control  BOOL_FALSE
+//                   BOOL_TRUE       (handshake) signal register
+//                                   in last stage of pipeline.
+//                                   This increases the area but
+//                                   breaks the path of the READY
+//                                   signal, improves the timing
+//                                   of cascaded modules.
 //-FHDR--------------------------------------------------------------------
 
 `include "hs_ifr_global.svh"
@@ -56,9 +67,10 @@ module hsf3_fpfma_pipe
 import hs_ifr_misc_typedefs_pkg::*;
 import hsf3_typedef_pkg::*;
 #(
-    parameter int             EXPONENT_WIDTH = 8,
-    parameter int             MANTISSA_WIDTH = 23,
-    parameter fp_round_mode_s FP_ROUND_MODE  = FP_ROUND_MODE_TIES_TO_EVEN,
+    parameter int             EXPONENT_WIDTH    = 8,
+    parameter int             MANTISSA_WIDTH    = 23,
+    parameter fp_round_mode_s FP_ROUND_MODE     = FP_ROUND_MODE_TIES_TO_EVEN,
+    parameter bool_e          EN_LAST_CTRL_PIPE = BOOL_FALSE,
     `LP_MODULE int OP_WIDTH = 1 + EXPONENT_WIDTH + MANTISSA_WIDTH
 )
 (
@@ -359,7 +371,9 @@ rnd_pack_inst (
 // Pipeline slice between rnd_pack and output
 hs_dpath_skid_buffer #(
     .FULL_THROUGHPUT(BOOL_TRUE               ),
-    .CTRL_PIPE      (BOOL_FALSE              ),
+    // Last pipe's control signal register can be enabled by 
+    // user's option
+    .CTRL_PIPE      (EN_LAST_CTRL_PIPE       ), 
     .DATA_PIPE      (BOOL_TRUE               ),
     .STROBE_UNIT    ($bits(rnd_pack_out_dp_s)),
     .DATA_TYPE      (rnd_pack_out_dp_s       )
