@@ -59,7 +59,7 @@ import hsf3_typedef_pkg::*;
 #(
     parameter int             EXPONENT_WIDTH = 8,
     parameter int             MANTISSA_WIDTH = 23,
-    parameter fp_round_mode_s FP_ROUND_MODE  = FP_ROUND_MODE_TIES_TO_EVEN,
+    parameter fp_round_mode_e FP_ROUND_MODE  = FP_ROUND_MODE_TIES_TO_EVEN,
     `LP_MODULE int OP_WIDTH = 1 + EXPONENT_WIDTH + MANTISSA_WIDTH
 )
 (

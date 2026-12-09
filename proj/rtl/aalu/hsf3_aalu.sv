@@ -30,7 +30,7 @@
 // 0.1        O. Tsusaki    2026/11/23    First Edition
 // 0.2        O. Tsusaki    2026/11/25    Use new exact zero determination
 //                                        logic. Check only higher bits for
-//                                        equality determination, and lower 
+//                                        equality determination, and lower
 //                                        bits only need to check all-zero.
 //                                        This avoid the large comparator and
 //                                        reduce the area.

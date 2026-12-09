@@ -107,15 +107,15 @@ assign jam_offset     = jam_offset_t'(shift_select);
 assign shift_group    = jam_index_t'(shift_select >> JAM_OFFSET_WIDTH);
 
 `GENERATE_START
-if (!VALID_RADIX_EXP2) begin : invalid_radix
+if (!VALID_RADIX_EXP2) begin : g_invalid_radix
     initial $fatal(1, "hsf3_jam_rshift RADIX_EXP2 must be between 1 and 30, got %0d", RADIX_EXP2);
-end : invalid_radix
+end : g_invalid_radix
 
-if (!VALID_JAM_GRP_EXP2) begin : invalid_jam_group
+if (!VALID_JAM_GRP_EXP2) begin : g_invalid_jam_group
     initial $fatal(1, "hsf3_jam_rshift JAM_GRP_SIZE_EXP2 must be between 2 and 30, got %0d", JAM_GRP_SIZE_EXP2);
-end : invalid_jam_group
+end : g_invalid_jam_group
 
-for (stage = 0; stage < SFT_STAGES; stage++) begin : radix_stage
+for (stage = 0; stage < SFT_STAGES; stage++) begin : g_radix_stage
     localparam int BIT_OFFSET      = SFT_BIT_WIDTH * stage;
     localparam int REMAINING_BITS  = LOW_SHIFT_WIDTH - BIT_OFFSET;
     localparam int DIGIT_WIDTH     = (REMAINING_BITS < SFT_BIT_WIDTH) ? REMAINING_BITS : SFT_BIT_WIDTH;
@@ -123,21 +123,26 @@ for (stage = 0; stage < SFT_STAGES; stage++) begin : radix_stage
     data_t         candidate [SFT_CANDIDATES];
 
     assign candidate[0]            = stage_data[stage];
-    for (bit_idx = 1; bit_idx < SFT_CANDIDATES; bit_idx++) begin : fixed_shift
+    for (bit_idx = 1; bit_idx < SFT_CANDIDATES; bit_idx++) begin : g_fixed_shift
         localparam int SHIFT_COUNT   = bit_idx << BIT_OFFSET;
         assign candidate[bit_idx]    = stage_data[stage] >> SHIFT_COUNT;
-    end : fixed_shift
+    end : g_fixed_shift
 
     assign stage_data[stage + 1]   = candidate[shift_select[BIT_OFFSET +: DIGIT_WIDTH]];
-end : radix_stage
+end : g_radix_stage
 
 // Reduce the original input in parallel with shifting. Groups below the shift
 // boundary contribute all bits. The offset selects the prefix of the boundary group.
-for (bit_idx = 0; bit_idx < JAM_MASK_WIDTH; bit_idx++) begin : jam_prefix_mask
-    assign jam_mask[bit_idx] = jam_offset >= jam_offset_t'(bit_idx);
-end : jam_prefix_mask
+for (bit_idx = 0; bit_idx < JAM_MASK_WIDTH; bit_idx++) begin : g_jam_prefix_mask
+    if (bit_idx == 0) begin : g_jam_prefix_bit0
+        assign jam_mask[bit_idx] = 1'b1;
+    end : g_jam_prefix_bit0
+    else begin : g_jam_prefix_bits
+        assign jam_mask[bit_idx] = (bit_idx <= jam_offset);
+    end : g_jam_prefix_bits
+end : g_jam_prefix_mask
 
-for (grp_idx = 0; grp_idx < JAM_GROUPS; grp_idx++) begin : jam_grp
+for (grp_idx = 0; grp_idx < JAM_GROUPS; grp_idx++) begin : g_jam_grp
     localparam jam_index_t GROUP_INDEX    = jam_index_t'(grp_idx);
     localparam int         GRP_BASE       = JAM_GROUP_SIZE * grp_idx;
     localparam int         REMAINING_BITS = DATA_WIDTH - GRP_BASE;
@@ -150,23 +155,23 @@ for (grp_idx = 0; grp_idx < JAM_GROUPS; grp_idx++) begin : jam_grp
 
     assign jam_groups[grp_idx]            = ((shift_group > GROUP_INDEX) && (|grp_data)) ||
         ((shift_group == GROUP_INDEX) && grp_prefix);
-end : jam_grp
+end : g_jam_grp
 
 // Bit zero is the jam bit even when the data width is one.
 assign jammed_data[0] = |jam_groups;
-if (DATA_WIDTH > 1) begin : shifted_upper_bits
+if (DATA_WIDTH > 1) begin : g_shifted_upper_bits
     assign jammed_data[DATA_WIDTH - 1:1] = stage_data[SFT_STAGES][DATA_WIDTH - 1:1];
-end : shifted_upper_bits
+end : g_shifted_upper_bits
 
-if (SFT_AMOUNT_WIDTH > LOW_SHIFT_WIDTH) begin : large_shift
+if (SFT_AMOUNT_WIDTH > LOW_SHIFT_WIDTH) begin : g_large_shift
     logic high_shift;
 
     assign high_shift                    = |sft_in[SFT_AMOUNT_WIDTH - 1:LOW_SHIFT_WIDTH];
     assign data_out                      = high_shift ? data_t'(|data_in) : jammed_data;
-end : large_shift
-else begin : low_shift
+end : g_large_shift
+else begin : g_low_shift
     assign data_out                      = jammed_data;
-end : low_shift
+end : g_low_shift
 `GENERATE_END
 
 endmodule : hsf3_jam_rshift

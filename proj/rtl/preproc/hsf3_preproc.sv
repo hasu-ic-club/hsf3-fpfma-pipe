@@ -22,12 +22,13 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 0.1
-// VERSION DESCRIPTION: First Edition
+// RELEASE VERSION: 0.2
+// VERSION DESCRIPTION: Fixed some lint problems
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
 // 0.1        O. Tsusaki    2026/11/23    First Edition
+// 0.2        O. Tsusaki    2026/12/09    Fixed some lint problems
 //-------------------------------------------------------------------------
 // PURPOSE: Operand preprocessing unit (stage) for pipelined FMA
 //
@@ -55,7 +56,7 @@ import hsf3_typedef_pkg::*;
 #(
     parameter int             EXPONENT_WIDTH = 8,
     parameter int             MANTISSA_WIDTH = 23,
-    parameter fp_round_mode_s FP_ROUND_MODE  = FP_ROUND_MODE_TIES_TO_EVEN,
+    parameter fp_round_mode_e FP_ROUND_MODE  = FP_ROUND_MODE_TIES_TO_EVEN,
     `LP_MODULE int OP_WIDTH         = 1 + EXPONENT_WIDTH + MANTISSA_WIDTH,
     `LP_MODULE int LZC_WIDTH        = $clog2(MANTISSA_WIDTH + 1 + 1),
     `LP_MODULE int REXP_WIDTH       = hs_math_basic_pkg::max(EXPONENT_WIDTH, LZC_WIDTH) + 1,
@@ -82,6 +83,9 @@ import hsf3_typedef_pkg::*;
 
 typedef logic [LZC_WIDTH - 1:0] lzc_t;
 typedef logic signed [REXP_WIDTH - 1:0] rexp_t;
+
+// For linter: avoid unused bits
+logic              _unused_ok;
 
 // FP format structure
 fp_s               op_a_fp;
@@ -317,5 +321,8 @@ rexp_sum_inst
     .rexp_b_in(rexp_b      ),
     .prod_exp (prod_exp_out)
 );
+
+// For linter: avoid unused bits
+assign _unused_ok = &{1'b0, op_a_fp.sign, op_b_fp.sign};
 
 endmodule : hsf3_preproc

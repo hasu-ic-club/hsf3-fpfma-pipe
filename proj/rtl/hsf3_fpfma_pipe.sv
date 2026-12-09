@@ -69,7 +69,7 @@ import hsf3_typedef_pkg::*;
 #(
     parameter int             EXPONENT_WIDTH    = 8,
     parameter int             MANTISSA_WIDTH    = 23,
-    parameter fp_round_mode_s FP_ROUND_MODE     = FP_ROUND_MODE_TIES_TO_EVEN,
+    parameter fp_round_mode_e FP_ROUND_MODE     = FP_ROUND_MODE_TIES_TO_EVEN,
     parameter bool_e          EN_LAST_CTRL_PIPE = BOOL_FALSE,
     `LP_MODULE int OP_WIDTH = 1 + EXPONENT_WIDTH + MANTISSA_WIDTH
 )
@@ -371,9 +371,9 @@ rnd_pack_inst (
 // Pipeline slice between rnd_pack and output
 hs_dpath_skid_buffer #(
     .FULL_THROUGHPUT(BOOL_TRUE               ),
-    // Last pipe's control signal register can be enabled by 
+    // Last pipe's control signal register can be enabled by
     // user's option
-    .CTRL_PIPE      (EN_LAST_CTRL_PIPE       ), 
+    .CTRL_PIPE      (EN_LAST_CTRL_PIPE       ),
     .DATA_PIPE      (BOOL_TRUE               ),
     .STROBE_UNIT    ($bits(rnd_pack_out_dp_s)),
     .DATA_TYPE      (rnd_pack_out_dp_s       )
@@ -396,8 +396,8 @@ rnd_pack_out_pipe_inst
 
 assign result_out    = output_dp.result;
 assign exception_out = |output_dp.exception_flags;
-assign nan_out       = output_dp.exception_flags.nan;
-assign inf_out       = output_dp.exception_flags.inf;
+assign nan_out       = output_dp.exception_flags.is_nan;
+assign inf_out       = output_dp.exception_flags.is_inf;
 
 endmodule : hsf3_fpfma_pipe
 

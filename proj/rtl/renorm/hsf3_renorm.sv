@@ -22,14 +22,15 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 0.2
-// VERSION DESCRIPTION: Coarse-fine refine shifter version
+// RELEASE VERSION: 0.3
+// VERSION DESCRIPTION: Fixed some lint problems
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
 // 0.1        O. Tsusaki    2026/11/23    First Edition
 // 0.2        O. Tsusaki    2026/11/24    Enable coarse-fine refine shifter
 //                                        to optimize area and performance
+// 0.3        O. Tsusaki    2026/12/09    Fixed some lint problems
 //
 //-------------------------------------------------------------------------
 // PURPOSE: Result renormalization unit (stage) for pipelined FMA
@@ -83,6 +84,7 @@ import hsf3_typedef_pkg::*;
 localparam        int LEAD_IDX_WIDTH    = $clog2(SUM_WIDTH + 1) + 1;
 localparam        int RENORM_CALC_WIDTH = REXP_SUM_WIDTH + 1;
 
+typedef logic signed [REXP_SUM_WIDTH - 1:0] prod_rexp_t;
 typedef logic signed [LEAD_IDX_WIDTH - 1:0] lead_idx_t;
 typedef logic        [WINDOW_WIDTH - 1:0]      renorm_window_t;
 typedef logic signed [RENORM_CALC_WIDTH - 1:0] renorm_calc_t;
@@ -95,7 +97,7 @@ renorm_calc_t         limit_hi;                                     // Lower-bou
 // Pre-round exponent
 lead_idx_t            lead_hi;                                      // Most 1 bit index of mantissa summary
 renorm_calc_t         exp_norm;                                     // Normalized exponent
-renorm_calc_t         exp_rnd_calc;                                 // Exponent limited bigger than smallest exponent
+prod_rexp_t           exp_rnd_calc;                                 // Exponent limited bigger than smallest exponent
 
 // Coarse window data
 renorm_window_t       coarse_window;                                // Windowed mantissa
@@ -117,7 +119,9 @@ assign limit_hi              = renorm_calc_t'(FULL_PROD_WIDTH + 1) - exp_base_ca
 assign exp_norm              = exp_base_calc + renorm_calc_t'(lead_hi) - renorm_calc_t'(FULL_PROD_WIDTH);
 
 // Limit the exponent to 1 to process de-normalized number at next stage
-assign exp_rnd_calc          = (exp_norm < renorm_calc_t'(1)) ? renorm_calc_t'(1) : exp_norm;
+assign exp_rnd_calc          = (exp_norm < renorm_calc_t'(1)) ?
+    prod_rexp_t'(1) :
+    prod_rexp_t'(exp_norm[REXP_SUM_WIDTH - 1:0]);
 
 // Coarse window selection (mutliple-bit group) and
 // do fine renormalization in the next stage.
@@ -149,7 +153,7 @@ always_comb begin : out_mux
         coarse_window_out = coarse_window;
         fine_offset_out   = fine_offset;
         coarse_sticky_out = coarse_sticky;
-        exp_rnd_out       = exp_rnd_calc[REXP_SUM_WIDTH - 1:0];
+        exp_rnd_out       = exp_rnd_calc;
     end
 end : out_mux
 

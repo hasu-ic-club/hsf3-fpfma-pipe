@@ -59,7 +59,7 @@ import hsf3_typedef_pkg::*;
 #(
     parameter int             EXPONENT_WIDTH = 8,
     parameter int             MANTISSA_WIDTH = 23,
-    parameter fp_round_mode_s FP_ROUND_MODE  = FP_ROUND_MODE_TIES_TO_EVEN,
+    parameter fp_round_mode_e FP_ROUND_MODE  = FP_ROUND_MODE_TIES_TO_EVEN,
     `LP_MODULE int OP_WIDTH        = 1 + EXPONENT_WIDTH + MANTISSA_WIDTH,
     `LP_MODULE int LZC_WIDTH       = $clog2(MANTISSA_WIDTH + 1 + 1),
     `LP_MODULE int REXP_WIDTH      = hs_math_basic_pkg::max(EXPONENT_WIDTH, LZC_WIDTH) + 1,
@@ -191,8 +191,8 @@ hsf3_bvd #(
 result_bvd_inst
 (
     .op_in    (result_out       ),
-    .is_nan   (exception_out.nan),
-    .is_inf   (exception_out.inf),
+    .is_nan   (exception_out.is_nan),
+    .is_inf   (exception_out.is_inf),
     .is_denorm(                 ),
     .is_zero  (                 )
 );

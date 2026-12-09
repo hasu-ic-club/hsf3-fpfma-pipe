@@ -76,7 +76,7 @@ logic          [MANT_GR_WIDTH - 1:0]                   mant_gr;
 logic          [FINE_STICKY_BITS - 1:0]                sticky_mask;
 
 // Keep enough bits after the first mux for the optional high-bit shift.
-assign fine_mid         = coarse_window_in[fine_offset_in[FINE_HIGH_BIT - 1:0] +: $bits(fine_mid)];
+assign fine_mid         = coarse_window_in[int'(fine_offset_in[FINE_HIGH_BIT - 1:0]) +: $bits(fine_mid)];
 assign mant_gr          = fine_offset_in[FINE_HIGH_BIT] ?
     fine_mid[FINE_HIGH_SHIFT +: MANT_GR_WIDTH] : fine_mid[0 +: MANT_GR_WIDTH];
 

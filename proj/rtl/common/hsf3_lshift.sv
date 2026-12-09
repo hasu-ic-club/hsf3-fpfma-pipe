@@ -1,21 +1,21 @@
 //+FHDR--------------------------------------------------------------------
 // Copyright (C) 2026 Hasunosora IC Design Club
 // MIT License
-// Permission is hereby granted, free of charge, to any person obtaining a 
-// copy of this design and associated documentation files (the “Design”), 
-// to deal in the Design without restriction, including without limitation 
-// the rights to use, copy, modify, merge, publish, distribute, sublicense, 
-// and/or sell copies of the Design, and to permit persons to whom the 
+// Permission is hereby granted, free of charge, to any person obtaining a
+// copy of this design and associated documentation files (the “Design”),
+// to deal in the Design without restriction, including without limitation
+// the rights to use, copy, modify, merge, publish, distribute, sublicense,
+// and/or sell copies of the Design, and to permit persons to whom the
 // Design is furnished to do so, subject to the following conditions:
-// The above copyright notice and this permission notice shall be included 
+// The above copyright notice and this permission notice shall be included
 // in all copies or substantial portions of the Design.
 //
-// THE DESIGN IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, 
-// EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF 
-// MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. 
-// IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, 
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, 
-// TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE 
+// THE DESIGN IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND,
+// EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+// MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+// IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+// TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 // DESIGN OR THE USE OR OTHER DEALINGS IN THE DESIGN.
 //-------------------------------------------------------------------------
 // FILE NAME: hsf3_lshift.sv
@@ -79,26 +79,25 @@ assign bsft_data[0] = data_in;
 
 // Barrel shifter
 `GENERATE_START
-for (stg = 0; stg < SFT_STAGES; stg++) begin : bsft_stage
+for (stg = 0; stg < SFT_STAGES; stg++) begin : g_bsft_stage
     localparam int STAGE_SFT    = (1 << stg);
 
     logic stg_do_shift;   // Indicate current stage need to be shifted or not
-    logic lossed_bits_or; // OR of shifted out bits in current stage
 
     assign stg_do_shift         = vld_sft[stg];
 
     // Barrel shifting
-    for (idx = 0; idx < DATA_WIDTH; idx++) begin : bsft_bits
-        if (idx >= STAGE_SFT) begin
+    for (idx = 0; idx < DATA_WIDTH; idx++) begin : g_bsft_bits
+        if (idx >= STAGE_SFT) begin : g_valid_bit_sft
             // The shifted bit is still in the range of valid data
             assign bsft_data[stg + 1][idx] = stg_do_shift ? bsft_data[stg][idx - STAGE_SFT] : bsft_data[stg][idx];
-        end
-        else begin
+        end : g_valid_bit_sft
+        else begin : g_invalid_bit_sft
             // Shift 0 in
             assign bsft_data[stg + 1][idx] = stg_do_shift ? '0 : bsft_data[stg][idx];
-        end
-    end : bsft_bits
-end : bsft_stage
+        end : g_invalid_bit_sft
+    end : g_bsft_bits
+end : g_bsft_stage
 `GENERATE_END
 
 // Final output

@@ -22,12 +22,13 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 0.1
-// VERSION DESCRIPTION: First Edition
+// RELEASE VERSION: 0.2
+// VERSION DESCRIPTION: Fix some lint problems
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
 // 0.1        O. Tsusaki    2025/11/23    First Edition
+// 0.2        O. Tsusaki    2026/12/09    Fix some lint problems
 //-------------------------------------------------------------------------
 // PURPOSE: Type definitions for pipelined floating point fused multipy-adder (FMA)
 //
@@ -49,7 +50,7 @@ package hsf3_typedef_pkg;
         FP_ROUND_MODE_TOWARD_ZERO,
         FP_ROUND_MODE_TOWARD_POSITIVE,
         FP_ROUND_MODE_TOWARD_NEGATIVE
-    } fp_round_mode_s;
+    } fp_round_mode_e;
 
     typedef struct packed
     {
@@ -90,8 +91,8 @@ package hsf3_typedef_pkg;
 
     typedef struct packed
     {
-        logic nan;
-        logic inf;
+        logic is_nan;
+        logic is_inf;
     } exception_flags_s;
 
     localparam int RENORM_FINE_OFFSET_WIDTH = 3;
