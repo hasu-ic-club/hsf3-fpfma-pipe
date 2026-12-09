@@ -1,3 +1,27 @@
+#+FHDR--------------------------------------------------------------------
+# Copyright 2025-2026 Hasunosora IC Design Club
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+# http://www.apache.org/licenses/LICENSE-2.0
+#-------------------------------------------------------------------------
+# FILE NAME: floating_point.py
+# AUTHOR:    Onodera Tsusaki
+# EMAIL:     apertureelectronic@outlook.com
+#-------------------------------------------------------------------------
+# RELEASE VERSION: 1.0
+# VERSION DESCRIPTION: First Edition
+#-------------------------------------------------------------------------
+# RELEASES:
+# VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
+# 1.0        O. Tsusaki    2026/12/08    First Edition
+#-------------------------------------------------------------------------
+# PURPOSE: Floating point arithmetic reference model for cocotb testbench.
+#
+#-FHDR--------------------------------------------------------------------
+
 import math
 import struct
 from enum import Enum
@@ -16,8 +40,8 @@ class FloatingPointGRS:
 
     def _get_extend_mantissa(self, mantissa):
         mantissa = mantissa << 3
-        extMantissa = mantissa | (self.guard << 2) | (self.round << 1) | self.sticky
-        return extMantissa
+        ext_mantissa = mantissa | (self.guard << 2) | (self.round << 1) | self.sticky
+        return ext_mantissa
 
     def set_grs_from_ext_mantissa(self, ext_mantissa):
         self.guard = (ext_mantissa >> 2) & 0x1
@@ -33,8 +57,8 @@ class FloatingPointGRS:
     def rshift_jam(value, shift):
         if shift >= value.bit_length():
             return int(value != 0)
-        lostBitsMask = (1 << shift) - 1
-        return (value >> shift) | (1 if (value & lostBitsMask) != 0 else 0)
+        lost_bits_mask = (1 << shift) - 1
+        return (value >> shift) | (1 if (value & lost_bits_mask) != 0 else 0)
 
     def rshift_with_grs(self, mantissa, shift):
         return self.set_grs_from_ext_mantissa(
@@ -44,9 +68,9 @@ class FloatingPointGRS:
         )
 
     def lshift_with_grs(self, mantissa, shift):
-        extMantissa = self._get_extend_mantissa(mantissa)
-        extMantissa <<= shift
-        return self.set_grs_from_ext_mantissa(extMantissa)
+        ext_mantissa = self._get_extend_mantissa(mantissa)
+        ext_mantissa <<= shift
+        return self.set_grs_from_ext_mantissa(ext_mantissa)
 
     def subtract_with_grs(self, substracted, mantissa):
         ext_sub = substracted << 3
@@ -97,7 +121,8 @@ class FloatingPoint:
         self.data = data
 
     def set_value(self, sign = 0, exponent = 0, mantissa = 0):
-        self.data = ((sign & 0x1) << (self.E + self.M)) | ((exponent & self.EXPONENT_ALL_ONES_MASK) << self.M) | (mantissa & self.MANTISSA_ALL_ONES_MASK)
+        self.data = ((sign & 0x1) << (self.E + self.M)) | (
+            (exponent & self.EXPONENT_ALL_ONES_MASK) << self.M) | (mantissa & self.MANTISSA_ALL_ONES_MASK)
 
     def set_binary(self, binary):
         self.data = binary
@@ -192,7 +217,8 @@ class FloatingPoint:
         return FloatingPoint.add(self, other, FloatingPointRoundingMode.NEAREST_EVEN)
 
     @staticmethod
-    def add(a, b, rounding_mode: FloatingPointRoundingMode = FloatingPointRoundingMode.NEAREST_EVEN):
+    def add(a, b, 
+            rounding_mode: FloatingPointRoundingMode = FloatingPointRoundingMode.NEAREST_EVEN):
         assert a.M == b.M and a.E == b.E, "Floating point formats must match for addition."
         M = a.M
         E = a.E
@@ -201,11 +227,11 @@ class FloatingPoint:
         #  1. NaN + ANY = NaN
         if a.is_nan() or b.is_nan(): return FloatingPoint.NaN(M, E)
 
-        signA = a.get_sign()
-        signB = b.get_sign()
+        sign_a = a.get_sign()
+        sign_b = b.get_sign()
 
         #  2.  Infinity + -Infinity = NaN
-        if a.is_infinity() and b.is_infinity() and (signA != signB):
+        if a.is_infinity() and b.is_infinity() and (sign_a != sign_b):
             return FloatingPoint.NaN(M, E)
         if a.is_infinity():
             return FloatingPoint(M, E, a.get_binary())
@@ -214,7 +240,8 @@ class FloatingPoint:
         
         #  3. 0 + 0, check the sign
         if a.is_zero() and b.is_zero():
-            sign = signA if signA == signB else int(rounding_mode == FloatingPointRoundingMode.TOWARD_NEGATIVE)
+            sign = sign_a if sign_a == sign_b else int(
+                rounding_mode == FloatingPointRoundingMode.TOWARD_NEGATIVE)
             return FloatingPoint.ZERO(M, E, sign)
         
         #  4. 0 + ANY = ANY
@@ -246,15 +273,15 @@ class FloatingPoint:
             mantissa_y = mantissa_a
             exp_x = exp_b
             exp_y = exp_a
-            sign_x = signB
-            sign_y = signA
+            sign_x = sign_b
+            sign_y = sign_a
         else:
             mantissa_x = mantissa_a
             mantissa_y = mantissa_b
             exp_x = exp_a
             exp_y = exp_b
-            sign_x = signA
-            sign_y = signB
+            sign_x = sign_a
+            sign_y = sign_b
 
         # Reserve three low bits for G/R/S and align the mantissas.
         hidden_bit = M + 3
@@ -313,8 +340,10 @@ class FloatingPoint:
         if res_exponent > max_finite_exp:
             if (
                 rounding_mode == FloatingPointRoundingMode.NEAREST_EVEN
-                or (rounding_mode == FloatingPointRoundingMode.TOWARD_POSITIVE and res_sign == 0)
-                or (rounding_mode == FloatingPointRoundingMode.TOWARD_NEGATIVE and res_sign == 1)
+                or (rounding_mode == FloatingPointRoundingMode.TOWARD_POSITIVE 
+                    and res_sign == 0)
+                or (rounding_mode == FloatingPointRoundingMode.TOWARD_NEGATIVE 
+                    and res_sign == 1)
             ):
                 res_exponent = a.EXPONENT_ALL_ONES_MASK
                 sum_value = 0
@@ -329,7 +358,8 @@ class FloatingPoint:
         return fp_result
 
     @staticmethod
-    def mul(a, b, rounding_mode: FloatingPointRoundingMode = FloatingPointRoundingMode.NEAREST_EVEN):
+    def mul(a, b, 
+            rounding_mode: FloatingPointRoundingMode = FloatingPointRoundingMode.NEAREST_EVEN):
         assert a.M == b.M and a.E == b.E, "Floating point formats must match for multiplication."
         M = a.M
         E = a.E
@@ -416,7 +446,8 @@ class FloatingPoint:
         return fp_result
 
     @staticmethod
-    def fma(a, b, c, rounding_mode: FloatingPointRoundingMode = FloatingPointRoundingMode.NEAREST_EVEN):
+    def fma(a, b, c, 
+            rounding_mode: FloatingPointRoundingMode = FloatingPointRoundingMode.NEAREST_EVEN):
         assert a.M == b.M == c.M and a.E == b.E == c.E, "Floating point formats must match for FMA."
         result = FloatingPoint.fma_bits(
             a.M, a.E, a.get_binary(), b.get_binary(), c.get_binary(), rounding_mode
