@@ -22,13 +22,13 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 0.1
-// VERSION DESCRIPTION: First Edition cloned from HSF2 v0.2
+// RELEASE VERSION: 0.2
+// VERSION DESCRIPTION: Fix lint problems
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
 // 0.1        O. Tsusaki    2026/11/23    First Edition cloned from HSF2 v0.2
-//
+// 0.2        O. Tsusaki    2026/12/10    Fix lint problems
 //-------------------------------------------------------------------------
 // PURPOSE: Unsigned left shifter (binary shifter)
 //
@@ -63,44 +63,57 @@ module hsf3_lshift
 genvar         stg, idx;
 
 localparam int SFT_STAGES                            = $clog2(DATA_WIDTH);     // Barrel shifter stages
-localparam int VLD_SFT_AMOUNT_WIDTH                  = $clog2(DATA_WIDTH + 1); // Width of valid shift amount
 
-typedef logic [DATA_WIDTH - 1:0]           data_t;
-typedef logic [VLD_SFT_AMOUNT_WIDTH - 1:0] vld_sft_t;
+typedef logic [DATA_WIDTH - 1:0] data_t;
+typedef logic [SFT_STAGES - 1:0] vld_sft_t;
 
 vld_sft_t      vld_sft;
-data_t         bsft_data            [SFT_STAGES + 1];
 
 // Valid shift amount truncate
-assign vld_sft      = VLD_SFT_AMOUNT_WIDTH'($unsigned(sft_in));
-
-// Input layer
-assign bsft_data[0] = data_in;
+assign vld_sft      = sft_in[SFT_STAGES - 1:0];
 
 // Barrel shifter
 `GENERATE_START
-for (stg = 0; stg < SFT_STAGES; stg++) begin : g_bsft_stage
-    localparam int STAGE_SFT    = (1 << stg);
+for (stg = 1; stg <= SFT_STAGES; stg++) begin : g_bsft_stage
+    localparam int STAGE_SFT    = (1 << (stg - 1));
 
-    logic stg_do_shift;   // Indicate current stage need to be shifted or not
+    logic  stg_do_shift;   // Indicate current stage need to be shifted or not
+    data_t prev_stg_data;  // Data from previous stage
+    data_t bsft_data;
 
-    assign stg_do_shift         = vld_sft[stg];
+    assign stg_do_shift         = vld_sft[stg - 1];
+
+    if (stg == 1) begin : g_first_stage
+        assign prev_stg_data = data_in;
+    end : g_first_stage
+    else begin : g_later_stages
+        assign prev_stg_data = g_bsft_stage[stg - 1].bsft_data;
+    end : g_later_stages
 
     // Barrel shifting
     for (idx = 0; idx < DATA_WIDTH; idx++) begin : g_bsft_bits
         if (idx >= STAGE_SFT) begin : g_valid_bit_sft
             // The shifted bit is still in the range of valid data
-            assign bsft_data[stg + 1][idx] = stg_do_shift ? bsft_data[stg][idx - STAGE_SFT] : bsft_data[stg][idx];
+            assign bsft_data[idx] = stg_do_shift ? prev_stg_data[idx - STAGE_SFT] : prev_stg_data[idx];
         end : g_valid_bit_sft
         else begin : g_invalid_bit_sft
             // Shift 0 in
-            assign bsft_data[stg + 1][idx] = stg_do_shift ? '0 : bsft_data[stg][idx];
+            assign bsft_data[idx] = stg_do_shift ? '0 : prev_stg_data[idx];
         end : g_invalid_bit_sft
     end : g_bsft_bits
 end : g_bsft_stage
 `GENERATE_END
 
 // Final output
-assign data_out     = bsft_data[SFT_STAGES];
+`GENERATE_START
+if (SFT_AMOUNT_WIDTH > SFT_STAGES) begin : g_sft_amt_gt_stg
+    logic full_shift_out;
 
+    assign full_shift_out = |sft_in[SFT_AMOUNT_WIDTH - 1:SFT_STAGES];
+    assign data_out       = full_shift_out ? '0 : g_bsft_stage[SFT_STAGES].bsft_data;
+end : g_sft_amt_gt_stg
+else begin : g_sft_amt_normal
+    assign data_out       = g_bsft_stage[SFT_STAGES].bsft_data;
+end : g_sft_amt_normal
+`GENERATE_END
 endmodule : hsf3_lshift

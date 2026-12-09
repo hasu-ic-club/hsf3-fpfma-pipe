@@ -62,22 +62,22 @@ import hsf3_typedef_pkg::*;
     output logic                            rnd_cout
 );
 
-logic lsb_mant;
-
-assign lsb_mant = ext_mant_in[0];
-
 `GENERATE_START
 if (FP_ROUND_MODE == FP_ROUND_MODE_TIES_TO_EVEN) begin : g_round_tte
+    logic lsb_mant;
+
     // For linter: avoid unused bits
     logic _unused_ok;
-    assign _unused_ok = &{1'b0, sign_in};
+    assign _unused_ok               = &{1'b0, sign_in};
+
+    assign lsb_mant                 = ext_mant_in[0];
 
     assign {rnd_cout, rnd_mant_out} = ext_mant_in + ((grs_in.guard && (grs_in.round || grs_in.sticky || lsb_mant)) ? 'd1 : 'd0);
 end : g_round_tte
 else if (FP_ROUND_MODE == FP_ROUND_MODE_TOWARD_ZERO) begin : g_round_tz
     // For linter: avoid unused bits
     logic _unused_ok;
-    assign _unused_ok = &{1'b0, sign_in, grs_in, lsb_mant};
+    assign _unused_ok               = &{1'b0, sign_in, grs_in};
 
     assign {rnd_cout, rnd_mant_out} = ext_mant_in + 'd0;
 end : g_round_tz

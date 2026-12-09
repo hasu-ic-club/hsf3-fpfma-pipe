@@ -22,12 +22,13 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 0.1
-// VERSION DESCRIPTION: First Edition
+// RELEASE VERSION: 0.2
+// VERSION DESCRIPTION: Fix lint problems
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
 // 0.1        O. Tsusaki    2026/11/23    First Edition cloned from HSF2
+// 0.2        O. Tsusaki    2026/12/10    Fix lint problems
 //-------------------------------------------------------------------------
 // PURPOSE: Real exponent extractor for floating-point FMA
 //
@@ -64,7 +65,7 @@ module hsf3_exp_extract
 logic signed [REXP_WIDTH - 1:0] exp_signed;
 logic signed [REXP_WIDTH - 1:0] lzc_signed;
 
-assign exp_signed = signed'({1'b0, exp_in});
+assign exp_signed = signed'(REXP_WIDTH'({1'b0, exp_in}));
 assign lzc_signed = signed'(REXP_WIDTH'({1'b0, lzc_in}));
 
 assign real_exp   = denorm_in ? -(lzc_signed - 'sd1) : exp_signed;

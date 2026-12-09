@@ -22,14 +22,15 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 0.2
-// VERSION DESCRIPTION: Configurable power-of-two shift radix and sticky group size
+// RELEASE VERSION: 0.3
+// VERSION DESCRIPTION: Fix lint problems
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
 // 0.1        O. Tsusaki    2026/11/24    First Edition
 // 0.2        O. Tsusaki    2026/11/25    Add configurable shift radix and
 //                                        parallel sticky-bit generation
+// 0.3        O. Tsusaki    2026/12/10    Fix lint problems
 //-------------------------------------------------------------------------
 // PURPOSE: Right-shift unit with sticky-bit generation for floating-point exponent alignment
 //
@@ -94,7 +95,6 @@ typedef logic [JAM_GROUPS - 1:0] jam_groups_t;
 typedef logic [JAM_MASK_WIDTH - 1:0] jam_mask_t;
 
 shift_select_t     shift_select;
-data_t             stage_data         [SFT_STAGES + 1];
 jam_offset_t       jam_offset;
 jam_index_t        shift_group;
 jam_mask_t         jam_mask;
@@ -102,7 +102,6 @@ jam_groups_t       jam_groups;
 data_t             jammed_data;
 
 assign shift_select   = sft_in[LOW_SHIFT_WIDTH - 1:0];
-assign stage_data[0]  = data_in;
 assign jam_offset     = jam_offset_t'(shift_select);
 assign shift_group    = jam_index_t'(shift_select >> JAM_OFFSET_WIDTH);
 
@@ -115,20 +114,31 @@ if (!VALID_JAM_GRP_EXP2) begin : g_invalid_jam_group
     initial $fatal(1, "hsf3_jam_rshift JAM_GRP_SIZE_EXP2 must be between 2 and 30, got %0d", JAM_GRP_SIZE_EXP2);
 end : g_invalid_jam_group
 
-for (stage = 0; stage < SFT_STAGES; stage++) begin : g_radix_stage
-    localparam int BIT_OFFSET      = SFT_BIT_WIDTH * stage;
+for (stage = 1; stage <= SFT_STAGES; stage++) begin : g_radix_stage
+    localparam int BIT_OFFSET      = SFT_BIT_WIDTH * (stage - 1);
     localparam int REMAINING_BITS  = LOW_SHIFT_WIDTH - BIT_OFFSET;
     localparam int DIGIT_WIDTH     = (REMAINING_BITS < SFT_BIT_WIDTH) ? REMAINING_BITS : SFT_BIT_WIDTH;
     localparam int SFT_CANDIDATES  = 1 << DIGIT_WIDTH;
-    data_t         candidate [SFT_CANDIDATES];
 
-    assign candidate[0]            = stage_data[stage];
+    data_t prev_stage_data;
+    data_t stage_data;
+    data_t candidate [SFT_CANDIDATES];
+
+    if (stage == 1) begin : g_first_stage
+        assign prev_stage_data = data_in;
+    end : g_first_stage
+    else begin : g_later_stages
+        assign prev_stage_data = g_radix_stage[stage - 1].stage_data;
+    end : g_later_stages
+
+    assign candidate[0]            = prev_stage_data;
+
     for (bit_idx = 1; bit_idx < SFT_CANDIDATES; bit_idx++) begin : g_fixed_shift
-        localparam int SHIFT_COUNT   = bit_idx << BIT_OFFSET;
-        assign candidate[bit_idx]    = stage_data[stage] >> SHIFT_COUNT;
+        localparam int SHIFT_COUNT = bit_idx << BIT_OFFSET;
+        assign candidate[bit_idx]  = prev_stage_data >> SHIFT_COUNT;
     end : g_fixed_shift
 
-    assign stage_data[stage + 1]   = candidate[shift_select[BIT_OFFSET +: DIGIT_WIDTH]];
+    assign stage_data              = candidate[shift_select[BIT_OFFSET +: DIGIT_WIDTH]];
 end : g_radix_stage
 
 // Reduce the original input in parallel with shifting. Groups below the shift
@@ -153,15 +163,30 @@ for (grp_idx = 0; grp_idx < JAM_GROUPS; grp_idx++) begin : g_jam_grp
     assign grp_data                       = data_in[GRP_BASE +: GRP_WIDTH];
     assign grp_prefix                     = |(grp_data & jam_mask[GRP_WIDTH - 1:0]);
 
-    assign jam_groups[grp_idx]            = ((shift_group > GROUP_INDEX) && (|grp_data)) ||
-        ((shift_group == GROUP_INDEX) && grp_prefix);
+    // This if-branch is avoiding linting warning that
+    // (shift_group > GROUP_INDEX) will always true if grp_idx == 1 and JAM_INDEX_WIDTH = 1 (M = 1)
+    if (grp_idx < ((1 << JAM_INDEX_WIDTH) - 1)) begin : g_grp_idx_in_range
+        assign jam_groups[grp_idx]            = ((shift_group > GROUP_INDEX) && (|grp_data)) ||
+            ((shift_group == GROUP_INDEX) && grp_prefix);
+    end : g_grp_idx_in_range
+    else begin : g_grp_idx_out_range
+        assign jam_groups[grp_idx]            = ((shift_group == GROUP_INDEX) && grp_prefix);
+    end : g_grp_idx_out_range
 end : g_jam_grp
 
 // Bit zero is the jam bit even when the data width is one.
 assign jammed_data[0] = |jam_groups;
 if (DATA_WIDTH > 1) begin : g_shifted_upper_bits
-    assign jammed_data[DATA_WIDTH - 1:1] = stage_data[SFT_STAGES][DATA_WIDTH - 1:1];
+    logic _unused_ok;
+
+    assign jammed_data[DATA_WIDTH - 1:1] = g_radix_stage[SFT_STAGES].stage_data[DATA_WIDTH - 1:1];
+    assign _unused_ok                    = &{1'b0, g_radix_stage[SFT_STAGES].stage_data[0]};
 end : g_shifted_upper_bits
+else begin : g_shifted_bit0_only
+    logic _unused_ok;
+
+    assign _unused_ok                    = &{1'b0, g_radix_stage[SFT_STAGES].stage_data};
+end : g_shifted_bit0_only
 
 if (SFT_AMOUNT_WIDTH > LOW_SHIFT_WIDTH) begin : g_large_shift
     logic high_shift;
