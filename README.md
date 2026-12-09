@@ -1,6 +1,6 @@
 # HSF3 Pipelined Floating Point Fused Multiply-Adder (FPFMA-PIPE)
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-SHL--2.1-blue.svg)](LICENSE)
 [![Language: SystemVerilog](https://img.shields.io/badge/Language-SystemVerilog-informational.svg)](proj)
 [![Package Manager: FuseSoC](https://img.shields.io/badge/Package%20Manager-FuseSoC-success.svg)](https://github.com/olofk/fusesoc)
 [![CI Lint & Sim](https://github.com/hasu-ic-club/hsf3-fpfma-pipe/actions/workflows/ci-lint-sim-verilator.yml/badge.svg)](https://github.com/hasu-ic-club/hsf3-fpfma-pipe/actions/workflows/ci-lint-sim-verilator.yml)
@@ -14,6 +14,12 @@ This IP is pipelined to achieve high throughput, making it suitable for applicat
 
 ### Dec 10, 2026
 Replaced the Xcelium-only Makefile with a Pytest-driven verification and static lint suite (`test/`) built on **FuseSoC + Edalize Flow API + Cocotb 2.0**, supporting **Verilator** (default), **Cadence Xcelium**, and **Synopsys VCS**, along with **Slang / Verilator / Verible** static linting and GitHub Actions CI.
+
+We've migrated from the MIT License to the **SHL-2.1 License**!
+
+Don't worry, SHL-2.1 is a hardware-focused license based on Apache License 2.0, designed to remain just as permissive as the MIT License while addressing the specific needs of hardware design.
+
+For more details, please refer to the [License](#license) section.
 
 ### Dec 7, 2026
 Added a new boolean parameter (`EN_LAST_CTRL_PIPE`) to optionally enable control-signal registers in the last pipeline stage.
@@ -180,7 +186,12 @@ Currently, we have not found any known functional issues with this IP core. If y
 The pipeline stage partitioning and fMax of the current design still need optimization.
 
 ## License
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+All hardware designs, RTL sources, constraints, and scripts in this repository are licensed under the Solderpad Hardware License, Version 2.1 (`Apache-2.0 WITH SHL-2.1`).
+
+- See [LICENSE.SHL-2.1](LICENSE.SHL-2.1) for the Solderpad Hardware License v2.1 terms.
+- See [LICENSE](LICENSE) for the underlying Apache License, Version 2.0 terms.
+
+At your option, you may also treat this work as licensed under the standard Apache License, Version 2.0.
 
 ## Contributing
 Contributions are welcome! If you find any issues or have suggestions for improvements, please open an issue or submit a pull request.
