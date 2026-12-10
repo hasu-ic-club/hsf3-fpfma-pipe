@@ -31,7 +31,6 @@ filesets:
     - rtl/aalu/hsf3_cadder.sv
     - rtl/aalu/hsf3_aalu.sv
     - rtl/common/hsf3_lshift.sv
-    - rtl/common/hsf3_grs_rshift.sv
     - rtl/common/hsf3_jam_rshift.sv
     - rtl/common/hsf3_bvd.sv
     - rtl/common/hsf3_hblzc.sv
