@@ -52,6 +52,10 @@ filesets:
     files:
     - tb/hsf3_fpfma_pipe_tb_wrap.sv
     file_type: systemVerilogSource
+  eval_constraint:
+    files:
+    - constraints/eval/eval_timing_constraint.sdc
+    file_type: sdc
 
 parameters:
   EXPONENT_WIDTH: { datatype: int, paramtype: vlogparam, default: 8 }
@@ -102,3 +106,27 @@ targets:
     - FP_ROUND_MODE
     - EN_LAST_CTRL_PIPE
     toplevel: hsf3_fpfma_pipe_tb_wrap
+
+  synth:
+    <<: *default
+    default_tool: synplify
+    filesets_append:
+    - eval_constraint
+    parameters:
+    - EXPONENT_WIDTH
+    - MANTISSA_WIDTH
+    - FP_ROUND_MODE
+    - EN_LAST_CTRL_PIPE
+    toplevel: hsf3_fpfma_pipe
+    tools:
+      synplify:
+        executable: synplify_premier_dp
+        result_file: rev_1/hsf3_fpfma_pipe.edf
+        options:
+          technology: KINTEX-ULTRASCALEPLUS-FPGAS
+          part: XCKU5P
+          package: FFVA676
+          speed_grade: -1-e
+          frequency: 350.0
+          disable_io_insertion: true
+          use_vivado: true
