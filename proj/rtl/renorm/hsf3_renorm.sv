@@ -12,8 +12,8 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 0.3
-// VERSION DESCRIPTION: Fixed some lint problems
+// RELEASE VERSION: 0.4
+// VERSION DESCRIPTION: Area-optimization
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
@@ -21,7 +21,12 @@
 // 0.2        O. Tsusaki    2026/11/24    Enable coarse-fine refine shifter
 //                                        to optimize area and performance
 // 0.3        O. Tsusaki    2026/12/09    Fixed some lint problems
-//
+// 0.4        O. Tsusaki    2026/12/12    Area-optimization
+//                                        - Replace the exception flags
+//                                          determination by simple flags combination
+//                                          to reduce the area
+//                                        - Use lead valid flag (from coarse shifter)
+//                                          to determine exact zero flag
 //-------------------------------------------------------------------------
 // PURPOSE: Result renormalization unit (stage) for pipelined FMA
 //
@@ -89,6 +94,9 @@ lead_idx_t            lead_hi;                                      // Most 1 bi
 renorm_calc_t         exp_norm;                                     // Normalized exponent
 prod_rexp_t           exp_rnd_calc;                                 // Exponent limited bigger than smallest exponent
 
+// Lead valid for exact zero determination
+logic                 lead_valid;
+
 // Coarse window data
 renorm_window_t       coarse_window;                                // Windowed mantissa
 renorm_fine_off_t     fine_offset;                                  // Fine bit offset to select
@@ -126,7 +134,8 @@ renorm_coarse_sft_inst
     .coarse_window_out(coarse_window),
     .fine_offset_out  (fine_offset  ),
     .coarse_sticky_out(coarse_sticky),
-    .lead_hi_out      (lead_hi      )
+    .lead_hi_out      (lead_hi      ),
+    .lead_valid_out   (lead_valid   )
 );
 
 // Output selection
@@ -147,9 +156,15 @@ always_comb begin : out_mux
     end
 end : out_mux
 
+// Exact zero determination
+assign flags_out.exact_zero  = !lead_valid;
+
 // Pass the flags
-assign flags_out.exact_zero  = flags_in.exact_zero;
-assign flags_out.result_pass = flags_in.result_pass;
-assign flags_out.result_sign = flags_in.result_sign;
+always_comb begin : pass_flags
+    flags_out.result_pass = flags_in.result_pass;
+    flags_out.result_sign = flags_in.result_sign;
+    flags_out.pass_inf    = flags_in.pass_inf;
+    flags_out.pass_nan    = flags_in.pass_nan;
+end : pass_flags
 
 endmodule : hsf3_renorm

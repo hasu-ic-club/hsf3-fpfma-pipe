@@ -123,8 +123,13 @@ always_comb begin : pass_c_mant
     c_mant_out = c_mant_in;
 end : pass_c_mant
 
-assign flags_out.prod_sign    = flags_in.prod_sign;
-assign flags_out.c_sign       = flags_in.c_sign;
-assign flags_out.result_pass  = flags_in.result_pass;
+// Pass the flags
+always_comb begin : pass_flags
+    flags_out.prod_sign   = flags_in.prod_sign;
+    flags_out.c_sign      = flags_in.c_sign;
+    flags_out.result_pass = flags_in.result_pass;
+    flags_out.pass_inf    = flags_in.pass_inf;
+    flags_out.pass_nan    = flags_in.pass_nan;
+end : pass_flags
 
 endmodule : hsf3_malu

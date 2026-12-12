@@ -158,16 +158,18 @@ hsf3_fma_sp_result_gen #(
 )
 fma_sp_result_gen_inst
 (
-    .prod_nan   (prod_nan   ),
-    .prod_inf   (prod_inf   ),
-    .prod_zero  (prod_zero  ),
-    .prod_sign  (prod_sign  ),
-    .op_c_in    (op_c_in    ),
-    .c_nan      (op_c_nan   ),
-    .c_inf      (op_c_inf   ),
-    .c_zero     (op_c_zero  ),
-    .result_pass(result_pass),
-    .pass_result(pass_result)
+    .prod_nan   (prod_nan          ),
+    .prod_inf   (prod_inf          ),
+    .prod_zero  (prod_zero         ),
+    .prod_sign  (prod_sign         ),
+    .op_c_in    (op_c_in           ),
+    .c_nan      (op_c_nan          ),
+    .c_inf      (op_c_inf          ),
+    .c_zero     (op_c_zero         ),
+    .result_pass(result_pass       ),
+    .pass_result(pass_result       ),
+    .pass_inf   (flags_out.pass_inf),
+    .pass_nan   (flags_out.pass_nan)
 );
 
 // On a bypass, carry the encoded result in the existing C fields.
@@ -313,6 +315,6 @@ rexp_sum_inst
 );
 
 // For linter: avoid unused bits
-assign _unused_ok = &{1'b0, op_a_fp.sign, op_b_fp.sign};
+assign _unused_ok            = &{1'b0, op_a_fp.sign, op_b_fp.sign};
 
 endmodule : hsf3_preproc

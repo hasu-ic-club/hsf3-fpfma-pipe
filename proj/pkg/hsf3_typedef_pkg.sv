@@ -55,6 +55,8 @@ package hsf3_typedef_pkg;
         logic c_sign;
         logic c_zero;
         logic result_pass;
+        logic pass_nan;
+        logic pass_inf;
     } preproc_flags_s;
 
     typedef struct packed
@@ -63,13 +65,16 @@ package hsf3_typedef_pkg;
         logic c_sign;
         logic add_sub;
         logic result_pass;
+        logic pass_nan;
+        logic pass_inf;
     } malu_flags_s;
 
     typedef struct packed
     {
         logic result_sign;
-        logic exact_zero;
         logic result_pass;
+        logic pass_nan;
+        logic pass_inf;
     } aalu_flags_s;
 
     typedef struct packed
@@ -77,6 +82,8 @@ package hsf3_typedef_pkg;
         logic result_sign;
         logic exact_zero;
         logic result_pass;
+        logic pass_nan;
+        logic pass_inf;
     } renorm_flags_s;
 
     typedef struct packed

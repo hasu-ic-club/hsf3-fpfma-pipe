@@ -12,6 +12,12 @@ This IP is pipelined to achieve high throughput, making it suitable for applicat
 
 ## Recent Updates
 
+### Dec 12, 2026
+Applied following area and timing optimizations:
+- Moved exact zero determination from stage III (AALU) to stage IV (Renorm), reusing the coarse shifter's leading-nonzero (`lead_valid`) flag instead of a dedicated comparator and tail-zero check, reducing area.
+- Narrowed the bypass output mux in stage III (AALU) to only the lower `MANTISSA_WIDTH` bits of the mantissa sum and forwarded the upper bits directly, saving area and shortening the adder output path.
+- Propagated NaN and Inf bypass flags from stage I (Preproc) through the pipeline and replaced the final-stage boundary value detector (`hsf3_bvd`) in stage V (Round and Pack) with simple flag logic, reducing area and removing the post-mux classification delay from the output exception path.
+
 ### Dec 10, 2026
 Replaced the Xcelium-only Makefile with a Pytest-driven verification and static lint suite (`test/`) built on **FuseSoC + Edalize Flow API + Cocotb 2.0**, supporting **Verilator** (default), **Cadence Xcelium**, and **Synopsys VCS**, along with **Slang / Verilator / Verible** static linting and GitHub Actions CI.
 

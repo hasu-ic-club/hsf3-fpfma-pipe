@@ -94,7 +94,7 @@ srexp_t                rnd_renorm_exp;
 fp_ext_mant_t          rnd_renorm_mant;
 logic                  hidden_bit;
 logic                  finite_overflow;
-logic                  overflow_to_inf;
+logic                  ovfl_to_inf;
 
 // Output result
 fp_s                   fp_out;
@@ -143,7 +143,7 @@ assign hidden_bit      = rnd_renorm_mant[MANTISSA_WIDTH];
 // Compare the full exponent before truncating it for packing.
 assign finite_overflow = hidden_bit &&
     (rnd_renorm_exp > srexp_t'({1'b0, MAX_FINITE_EXPONENT}));
-assign overflow_to_inf = (FP_ROUND_MODE == FP_ROUND_MODE_TIES_TO_EVEN) ||
+assign ovfl_to_inf     = (FP_ROUND_MODE == FP_ROUND_MODE_TIES_TO_EVEN) ||
     ((FP_ROUND_MODE == FP_ROUND_MODE_TOWARD_POSITIVE) && !flags_in.result_sign) ||
     ((FP_ROUND_MODE == FP_ROUND_MODE_TOWARD_NEGATIVE) && flags_in.result_sign);
 
@@ -161,8 +161,8 @@ always_comb begin : out_mux
     end
     else if (finite_overflow) begin
         fp_out.sign     = flags_in.result_sign;
-        fp_out.exp      = overflow_to_inf ? INF_EXPONENT : MAX_FINITE_EXPONENT;
-        fp_out.mantissa = overflow_to_inf ? '0 : '1;
+        fp_out.exp      = ovfl_to_inf ? INF_EXPONENT : MAX_FINITE_EXPONENT;
+        fp_out.mantissa = ovfl_to_inf ? '0 : '1;
     end
     else begin
         fp_out.sign     = flags_in.result_sign;
@@ -174,17 +174,10 @@ end : out_mux
 assign result_out      = fp_out;
 
 // Classify the selected result, including bypasses and overflow results.
-hsf3_bvd #(
-    .EXPONENT_WIDTH(EXPONENT_WIDTH),
-    .MANTISSA_WIDTH(MANTISSA_WIDTH)
-)
-result_bvd_inst
-(
-    .op_in    (result_out       ),
-    .is_nan   (exception_out.is_nan),
-    .is_inf   (exception_out.is_inf),
-    .is_denorm(                 ),
-    .is_zero  (                 )
-);
+always_comb begin : e_flag_out
+    exception_out.is_nan = flags_in.result_pass && flags_in.pass_nan;
+    exception_out.is_inf = (flags_in.result_pass && flags_in.pass_inf) ||
+        (!flags_in.result_pass && !flags_in.exact_zero && finite_overflow && ovfl_to_inf);
+end : e_flag_out
 
 endmodule : hsf3_rnd_pack

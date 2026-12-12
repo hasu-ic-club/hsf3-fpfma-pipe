@@ -12,12 +12,15 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 0.1
-// VERSION DESCRIPTION: First Edition
+// RELEASE VERSION: 0.2
+// VERSION DESCRIPTION: Area optimization
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
 // 0.1        O. Tsusaki    2026/11/23    First Edition
+// 0.2        O. Tsusaki    2026/12/12    Add NaN/Inf flags output for
+//                                        bypass to optimize the final stage's
+//                                        area.
 //-------------------------------------------------------------------------
 // PURPOSE: Specifal result generator for FMA
 //          This module receives product flags and operand C's flags to
@@ -64,7 +67,9 @@ import hsf3_typedef_pkg::*;
     input  logic                  c_zero,
 
     output logic                  result_pass,
-    output logic [OP_WIDTH - 1:0] pass_result
+    output logic [OP_WIDTH - 1:0] pass_result,
+    output logic                  pass_inf,
+    output logic                  pass_nan
 );
 
 `HSF3_FP_TYPEDEF(EXPONENT_WIDTH, MANTISSA_WIDTH);
@@ -84,6 +89,9 @@ always_comb begin : special_result
         pass_fp.sign     = '0;
         pass_fp.exp      = '1;
         pass_fp.mantissa = MANTISSA_WIDTH'(1);
+
+        pass_inf         = '0;
+        pass_nan         = '1;
     end
     else if (prod_inf || c_inf) begin
         // Inf + Inf = Inf
@@ -92,11 +100,17 @@ always_comb begin : special_result
         pass_fp.sign     = prod_inf ? prod_sign : c_sign;
         pass_fp.exp      = '1;
         pass_fp.mantissa = '0;
+
+        pass_inf         = '1;
+        pass_nan         = '0;
     end
     else if (prod_zero && c_zero) begin
         result_pass      = 1'b1;
         pass_fp.exp      = '0;
         pass_fp.mantissa = '0;
+
+        pass_inf         = '0;
+        pass_nan         = '0;
 
         // Both zero
         // 0 + (-0) = -0 (rounding toward ngative)
@@ -112,11 +126,17 @@ always_comb begin : special_result
         // Product is zero, bypass operand C to result
         result_pass      = 1'b1;
         pass_fp          = fp_s'(op_c_in);
+
+        pass_inf         = '0;
+        pass_nan         = '0;
     end
     else begin
         // Else, normal
         result_pass      = 1'b0;
         pass_fp          = '0;
+
+        pass_inf         = '0;
+        pass_nan         = '0;
     end
 end : special_result
 

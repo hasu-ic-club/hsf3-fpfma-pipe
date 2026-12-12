@@ -12,8 +12,8 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 0.1
-// VERSION DESCRIPTION: First Edition
+// RELEASE VERSION: 0.3
+// VERSION DESCRIPTION: Area optimization
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
@@ -24,6 +24,15 @@
 //                                        bits only need to check all-zero.
 //                                        This avoid the large comparator and
 //                                        reduce the area.
+// 0.3        O. Tsusaki    2026/12/12    Area optimization
+//                                        - Refine the mux on mantissa summary
+//                                          output for bypass. The bypass data
+//                                          only use lower bits of full summary.
+//                                          So we only need mux on lower bits.
+//                                        - Remove exact zero determination.
+//                                          Move this logic to renorm stage,
+//                                          using coarse shifter's 'lead_nonzero'
+//                                          flag to export it.
 //-------------------------------------------------------------------------
 // PURPOSE: Adder arithmetic logic unit (stage) for pipelined FMA
 //
@@ -97,9 +106,6 @@ logic          invert_shifted;
 // Adder result
 mant_sum_t     mant_sum;
 
-// Exact zero determine
-logic          prod_tail_non_zero;  // Indicate the tail (mantissa-bit) of product (unshifted) is zero
-
 // Right-shift the operand with the smaller base exponent.
 assign prod_mant             = {prod_mant_in, 2'b00};
 assign c_mant                = {1'b0, c_mant_in, {(MANTISSA_WIDTH + 2){1'b0}}};
@@ -145,26 +151,25 @@ cadder_inst
     .result_out(mant_sum        )
 );
 
-// Exact zero determine
-// Opt in 0.2
-assign prod_tail_non_zero    = (|prod_mant_in[MANTISSA_WIDTH - 1:0] ||
-        (shift_prod_in && prod_mant_in[MANTISSA_WIDTH]));
-assign flags_out.exact_zero  = !flags_in.result_pass &&
-    flags_in.add_sub &&
-    cmp_mant_en_in &&
-    (prod_mant_cmp == {1'b0, c_mant_in}) &&
-    !prod_tail_non_zero;
-
 // Forward the encoded bypass mantissa and exponent.
+// Fix on v0.3, use mux on lower bits of mant_sum_out.
 always_comb begin : bypass_fwd
-    mant_sum_out = flags_in.result_pass ?
-    mant_sum_t'(c_mant_in[MANTISSA_WIDTH - 1:0]) :
-    mant_sum;
-    exp_base_out = exp_base_in;
+    // MSB slice, forward directly because the bypass result
+    // only use LSBs (<MANTISSA_WIDTH)
+    mant_sum_out[SUM_WIDTH - 1 : MANTISSA_WIDTH] =
+        mant_sum[SUM_WIDTH - 1 : MANTISSA_WIDTH];
+
+    // LSB slice
+    mant_sum_out[MANTISSA_WIDTH - 1:0]           = flags_in.result_pass ?
+        c_mant_in[MANTISSA_WIDTH - 1:0] : mant_sum[MANTISSA_WIDTH - 1:0];
+
+    exp_base_out                                 = exp_base_in;
 end : bypass_fwd
 
 // Pass other flags
 assign flags_out.result_pass = flags_in.result_pass;
 assign flags_out.result_sign = (flags_in.result_pass || c_large) ? flags_in.c_sign : flags_in.prod_sign;
+assign flags_out.pass_inf    = flags_in.pass_inf;
+assign flags_out.pass_nan    = flags_in.pass_nan;
 
 endmodule : hsf3_aalu
