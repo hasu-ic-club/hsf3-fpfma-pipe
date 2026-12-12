@@ -12,6 +12,12 @@ This IP is pipelined to achieve high throughput, making it suitable for applicat
 
 ## Recent Updates
 
+### Dec 13, 2026
+Applied architecture optimizations to stage II (MALU) and stage III (AALU):
+- Pre-aligned operand `C` in stage II (MALU) in parallel with mantissa multiplication (`hsf3_cmul`), so only operand `C` is shifted while the product stays fixed. This removes the alignment shifter, operand swap mux, and magnitude comparator from stage III (AALU) and relieves its timing pressure.
+- Replaced `hsf3_jam_rshift` with a new narrow-input jam shifter (`hsf3_narrow_jam_rshift`) for aligning operand `C`, expanding stage widths gradually from the narrow input width and limiting sticky-bit reduction to the input bits to reduce area and improve fMax.
+- Used dual parallel low-bit adders (`hsf3_cadder` with `carry_in = 0/1`) in stage III (AALU) along with a `+1/-1` adjustment on the upper bits of `C` to shorten the add/subtract path, while keeping the two adders' input logic symmetric so synthesis tools can merge shared logic.
+
 ### Dec 12, 2026
 Applied following area and timing optimizations:
 - Moved exact zero determination from stage III (AALU) to stage IV (Renorm), reusing the coarse shifter's leading-nonzero (`lead_valid`) flag instead of a dedicated comparator and tail-zero check, reducing area.

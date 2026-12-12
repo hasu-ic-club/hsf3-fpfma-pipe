@@ -12,12 +12,14 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 0.1
-// VERSION DESCRIPTION: First Edition
+// RELEASE VERSION: 1.0
+// VERSION DESCRIPTION: Re-design for new aligned operand C and product lower bits
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
 // 0.1        O. Tsusaki    2026/11/24    First Edition cloned from HSF1
+// 1.0        O. Tsusaki    2026/12/13    Re-design for new aligned operand C
+//                                        and product lower bits
 //-------------------------------------------------------------------------
 // PURPOSE: Core adder for mantissas in floating point adder
 //
@@ -43,26 +45,24 @@ module hsf3_cadder
 (
     input  logic [DATA_WIDTH - 1:0]     op_a_in,
     input  logic [DATA_WIDTH - 1:0]     op_b_in,
+    input  logic                        carry_in,
     input  logic                        invert_a,
-    input  logic                        invert_b,
 
-    output logic [DATA_WIDTH + 1 - 1:0] result_out
+    output logic [DATA_WIDTH -1:0]      result_out,
+    output logic                        carry_out
 );
 
+typedef logic [DATA_WIDTH + 1 - 1:0] adder_op_t;
+
 // Invert either operand and add one to form its two's complement.
-logic [DATA_WIDTH - 1:0] adder_op_a;
-logic [DATA_WIDTH - 1:0] adder_op_b;
-logic                    adder_cin;
+adder_op_t adder_op_a;
+adder_op_t adder_op_b;
+adder_op_t adder_cin;
 
-logic [DATA_WIDTH - 1:0] adder_result;
-logic                    adder_cout;
+assign adder_op_a              = {1'b0, invert_a ? ~op_a_in : op_a_in};
+assign adder_op_b              = {1'b0, op_b_in};
+assign adder_cin               = {{DATA_WIDTH{1'b0}}, carry_in};
 
-assign adder_op_a                 = op_a_in ^ {DATA_WIDTH{invert_a}};
-assign adder_op_b                 = op_b_in ^ {DATA_WIDTH{invert_b}};
-assign adder_cin                  = invert_a || invert_b;
-
-assign {adder_cout, adder_result} = adder_op_a + adder_op_b + adder_cin;
-
-assign result_out                 = {adder_cout ^ adder_cin, adder_result};
+assign {carry_out, result_out} = adder_op_a + adder_op_b + adder_cin;
 
 endmodule : hsf3_cadder

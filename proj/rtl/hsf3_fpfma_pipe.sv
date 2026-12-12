@@ -12,8 +12,8 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 0.3
-// VERSION DESCRIPTION: Control signal registers can be enabled in last stage pipeline
+// RELEASE VERSION: 0.4
+// VERSION DESCRIPTION: Apply architecture optimization
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
@@ -23,7 +23,21 @@
 //                                        user to enable control signal registers
 //                                        in last stage pipeline to improve
 //                                        the timing in long cascade chain.
-//
+// 0.4        O. Tsusaki    2026/12/13    Apply architecture optimization.
+//                                        - Use single shifter for operand C
+//                                          instead of double shifter on both C
+//                                          and product.
+//                                        - Pre-align operand C in MALU stage
+//                                          with multiply simultaneously to reduce
+//                                          the timing pressure in AALU stage.
+//                                        - Replace the C right shifter by a new
+//                                          narrow input jam shifter to reduce
+//                                          area and increase fMax.
+//                                        - Use double adder to calculate
+//                                          add/subtract simultaneously to get
+//                                          minimized logic path. Also, same logic
+//                                          of adders can be merged by advanced
+//                                          synthesis tools.
 //-------------------------------------------------------------------------
 // PURPOSE: Pipelined floating-point fused multipy-adder (FMA)
 //
@@ -91,17 +105,21 @@ import hsf3_typedef_pkg::*;
 
 `HSF3_EXT_MANT_TYPEDEF(MANTISSA_WIDTH);
 `HSF3_PROD_MANT_TYPEDEF(MANTISSA_WIDTH);
-`HSF3_MANTISSA_ALIGNED_TYPEDEF(MANTISSA_WIDTH);
 
-localparam           int LZC_WIDTH                = $clog2(MANTISSA_WIDTH + 1 + 1);
-localparam           int REXP_WIDTH               = hs_math_basic_pkg::max(EXPONENT_WIDTH, LZC_WIDTH) + 1;
-localparam           int REXP_SUM_WIDTH           = REXP_WIDTH + 2;
-localparam           int SUM_WIDTH                = $bits(mant_aligned_t) + 1;
-localparam           int SFT_AMOUNT_WIDTH         = $clog2($bits(mant_aligned_t) + 1);
+localparam int           LZC_WIDTH                = $clog2(MANTISSA_WIDTH + 1 + 1);
+localparam int           REXP_WIDTH               = hs_math_basic_pkg::max(EXPONENT_WIDTH, LZC_WIDTH) + 1;
+localparam int           REXP_SUM_WIDTH           = REXP_WIDTH + 2;
+localparam int           FULL_PROD_WIDTH          = MANTISSA_WIDTH * 2 + 2;
+localparam int           PROD_GUARD_PAD           = (MANTISSA_WIDTH == 1) ? 1 : 0;                        // Only needed when M = 1
+localparam int           ADD_LOW_WIDTH            = FULL_PROD_WIDTH + PROD_GUARD_PAD;
+localparam int           ADD_HIGH_WIDTH           = MANTISSA_WIDTH + 3;
+localparam int           ALIGNED_WIDTH            = ADD_LOW_WIDTH + ADD_HIGH_WIDTH;
+localparam int           SUM_WIDTH                = ALIGNED_WIDTH + 1;
 
 typedef logic signed [REXP_WIDTH - 1:0]     rexp_t;
 typedef logic signed [REXP_SUM_WIDTH - 1:0] prod_rexp_t;
 typedef logic        [SUM_WIDTH - 1:0]      mant_sum_t;
+typedef logic        [ALIGNED_WIDTH - 1:0]  c_aligned_t;
 
 // Packed structures for inter-stage data path
 typedef struct packed
@@ -116,13 +134,10 @@ typedef struct packed
 
 typedef struct packed
 {
-    fp_prod_mant_t                 mant_prod;
-    fp_ext_mant_t                  c_mant;
-    prod_rexp_t                    exp_base;
-    logic [SFT_AMOUNT_WIDTH - 1:0] sft_amount;
-    logic                          shift_prod;
-    logic                          cmp_mant_en;
-    malu_flags_s                   flags;
+    fp_prod_mant_t mant_prod;
+    c_aligned_t    c_aligned;
+    prod_rexp_t    exp_base;
+    malu_flags_s   flags;
 } malu_aalu_dp_s;
 
 typedef struct packed
@@ -180,15 +195,15 @@ hsf3_preproc #(
     .FP_ROUND_MODE (FP_ROUND_MODE )
 )
 preproc_inst (
-    .op_a_in          (op_a_in                 ),
-    .op_b_in          (op_b_in                 ),
-    .op_c_in          (op_c_in                 ),
-    .mant_a_out       (preproc_out.mant_a      ),
-    .mant_b_out       (preproc_out.mant_b      ),
-    .c_mant_out       (preproc_out.c_mant      ),
-    .prod_exp_out     (preproc_out.prod_exp    ),
+    .op_a_in          (op_a_in                  ),
+    .op_b_in          (op_b_in                  ),
+    .op_c_in          (op_c_in                  ),
+    .mant_a_out       (preproc_out.mant_a       ),
+    .mant_b_out       (preproc_out.mant_b       ),
+    .c_mant_out       (preproc_out.c_mant       ),
+    .prod_exp_out     (preproc_out.prod_exp     ),
     .c_exp_or_pass_out(preproc_out.c_exp_or_pass),
-    .flags_out        (preproc_out.flags       )
+    .flags_out        (preproc_out.flags        )
 );
 
 // Pipeline slice between preproc and MALU
@@ -221,19 +236,16 @@ hsf3_malu #(
     .MANTISSA_WIDTH(MANTISSA_WIDTH)
 )
 malu_inst (
-    .mant_a_in       (malu_in.mant_a      ),
-    .mant_b_in       (malu_in.mant_b      ),
-    .c_mant_in       (malu_in.c_mant      ),
-    .prod_exp_in     (malu_in.prod_exp    ),
+    .mant_a_in       (malu_in.mant_a       ),
+    .mant_b_in       (malu_in.mant_b       ),
+    .c_mant_in       (malu_in.c_mant       ),
+    .prod_exp_in     (malu_in.prod_exp     ),
     .c_exp_or_pass_in(malu_in.c_exp_or_pass),
-    .flags_in        (malu_in.flags       ),
-    .prod_mant_out   (malu_out.mant_prod  ),
-    .c_mant_out      (malu_out.c_mant     ),
-    .exp_base_out    (malu_out.exp_base   ),
-    .sft_amount_out  (malu_out.sft_amount ),
-    .shift_prod_out  (malu_out.shift_prod ),
-    .cmp_mant_en_out (malu_out.cmp_mant_en),
-    .flags_out       (malu_out.flags      )
+    .flags_in        (malu_in.flags        ),
+    .prod_mant_out   (malu_out.mant_prod   ),
+    .c_aligned_out   (malu_out.c_aligned   ),
+    .exp_base_out    (malu_out.exp_base    ),
+    .flags_out       (malu_out.flags       )
 );
 
 // Pipeline slice between MALU and AALU
@@ -267,11 +279,8 @@ hsf3_aalu #(
 )
 aalu_inst (
     .prod_mant_in   (aalu_in.mant_prod  ),
-    .c_mant_in      (aalu_in.c_mant     ),
+    .c_aligned_in   (aalu_in.c_aligned  ),
     .exp_base_in    (aalu_in.exp_base   ),
-    .sft_amount_in  (aalu_in.sft_amount ),
-    .shift_prod_in  (aalu_in.shift_prod ),
-    .cmp_mant_en_in (aalu_in.cmp_mant_en),
     .flags_in       (aalu_in.flags      ),
     .mant_sum_out   (aalu_out.mant_sum  ),
     .exp_base_out   (aalu_out.exp_base  ),

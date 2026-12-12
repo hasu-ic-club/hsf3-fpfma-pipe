@@ -4,7 +4,7 @@ CAPI=2:
 # Solderpad Hardware License, Version 2.1, see LICENSE.SHL-2.1 for details.
 # SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 
-name: hasunosora:arith:fpfma_pipe:0.3
+name: hasunosora:arith:fpfma_pipe:0.4
 description: Pipelined Parameterized Precision Floating Point Fused Multiply-Adder (FMA)
 
 filesets:
@@ -31,11 +31,11 @@ filesets:
     - rtl/aalu/hsf3_cadder.sv
     - rtl/aalu/hsf3_aalu.sv
     - rtl/common/hsf3_lshift.sv
-    - rtl/common/hsf3_jam_rshift.sv
     - rtl/common/hsf3_bvd.sv
     - rtl/common/hsf3_hblzc.sv
     - rtl/rnd_pack/hsf3_rnd_pack.sv
     - rtl/rnd_pack/hsf3_grs_round.sv
+    - rtl/malu/hsf3_narrow_jam_rshift.sv
     - rtl/malu/hsf3_fma_sp_result_gen.sv
     - rtl/malu/hsf3_cmul.sv
     - rtl/malu/hsf3_exp_extract.sv

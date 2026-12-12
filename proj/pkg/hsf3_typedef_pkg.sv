@@ -67,6 +67,8 @@ package hsf3_typedef_pkg;
         logic result_pass;
         logic pass_nan;
         logic pass_inf;
+
+        logic c_sft_sticky;
     } malu_flags_s;
 
     typedef struct packed

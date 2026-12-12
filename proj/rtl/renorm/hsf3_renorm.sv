@@ -55,7 +55,10 @@ import hsf3_typedef_pkg::*;
     `LP_MODULE int REXP_WIDTH      = hs_math_basic_pkg::max(EXPONENT_WIDTH, LZC_WIDTH) + 1,
     `LP_MODULE int REXP_SUM_WIDTH  = REXP_WIDTH + 2,
     `LP_MODULE int FULL_PROD_WIDTH = MANTISSA_WIDTH * 2 + 2,
-    `LP_MODULE int ALIGNED_WIDTH   = FULL_PROD_WIDTH + 2,
+    `LP_MODULE int PROD_GUARD_PAD  = (MANTISSA_WIDTH == 1) ? 1 : 0,   // Only needed when M = 1
+    `LP_MODULE int ADD_LOW_WIDTH   = FULL_PROD_WIDTH + PROD_GUARD_PAD,
+    `LP_MODULE int ADD_HIGH_WIDTH  = MANTISSA_WIDTH + 3,
+    `LP_MODULE int ALIGNED_WIDTH   = ADD_LOW_WIDTH + ADD_HIGH_WIDTH,
     `LP_MODULE int SUM_WIDTH       = ALIGNED_WIDTH + 1,
     `LP_MODULE int EXT_MANT_WIDTH  = MANTISSA_WIDTH + 1,
     `LP_MODULE int WINDOW_WIDTH    = EXT_MANT_WIDTH + RENORM_WINDOW_EXTRA_BITS
@@ -76,8 +79,9 @@ import hsf3_typedef_pkg::*;
     output renorm_flags_s                                      flags_out
 );
 
-localparam        int LEAD_IDX_WIDTH    = $clog2(SUM_WIDTH + 1) + 1;
-localparam        int RENORM_CALC_WIDTH = REXP_SUM_WIDTH + 1;
+localparam int        SUM_MSB_IDX       = SUM_WIDTH - 1;
+localparam int        LEAD_IDX_WIDTH    = $clog2(SUM_WIDTH + 1) + 1;
+localparam int        RENORM_CALC_WIDTH = REXP_SUM_WIDTH + 1;
 
 typedef logic signed [REXP_SUM_WIDTH - 1:0] prod_rexp_t;
 typedef logic signed [LEAD_IDX_WIDTH - 1:0] lead_idx_t;
@@ -94,9 +98,6 @@ lead_idx_t            lead_hi;                                      // Most 1 bi
 renorm_calc_t         exp_norm;                                     // Normalized exponent
 prod_rexp_t           exp_rnd_calc;                                 // Exponent limited bigger than smallest exponent
 
-// Lead valid for exact zero determination
-logic                 lead_valid;
-
 // Coarse window data
 renorm_window_t       coarse_window;                                // Windowed mantissa
 renorm_fine_off_t     fine_offset;                                  // Fine bit offset to select
@@ -111,10 +112,10 @@ assign exp_base_calc         = renorm_calc_t'(exp_base_in);
 //       And the IEEE754 requires exponent >= 1, so that
 //           h >= FULL_PROD_WIDTH + 1 - exp_base
 //       so, this is the lower-bound of h
-assign limit_hi              = renorm_calc_t'(FULL_PROD_WIDTH + 1) - exp_base_calc;
+assign limit_hi              = renorm_calc_t'(SUM_MSB_IDX + 1) - exp_base_calc;
 
 // Normalize the exponent
-assign exp_norm              = exp_base_calc + renorm_calc_t'(lead_hi) - renorm_calc_t'(FULL_PROD_WIDTH);
+assign exp_norm              = exp_base_calc + renorm_calc_t'(lead_hi) - renorm_calc_t'(SUM_MSB_IDX);
 
 // Limit the exponent to 1 to process de-normalized number at next stage
 assign exp_rnd_calc          = (exp_norm < renorm_calc_t'(1)) ?
@@ -125,7 +126,8 @@ assign exp_rnd_calc          = (exp_norm < renorm_calc_t'(1)) ?
 // do fine renormalization in the next stage.
 hsf3_renorm_coarse_sft #(
     .MANTISSA_WIDTH (MANTISSA_WIDTH   ),
-    .WINDOW_HI_WIDTH(RENORM_CALC_WIDTH)
+    .WINDOW_HI_WIDTH(RENORM_CALC_WIDTH),
+    .SUM_WIDTH      (SUM_WIDTH        )
 )
 renorm_coarse_sft_inst
 (
@@ -134,8 +136,7 @@ renorm_coarse_sft_inst
     .coarse_window_out(coarse_window),
     .fine_offset_out  (fine_offset  ),
     .coarse_sticky_out(coarse_sticky),
-    .lead_hi_out      (lead_hi      ),
-    .lead_valid_out   (lead_valid   )
+    .lead_hi_out      (lead_hi      )
 );
 
 // Output selection
@@ -157,7 +158,7 @@ always_comb begin : out_mux
 end : out_mux
 
 // Exact zero determination
-assign flags_out.exact_zero  = !lead_valid;
+assign flags_out.exact_zero  = !flags_in.result_pass && lead_hi[LEAD_IDX_WIDTH - 1];
 
 // Pass the flags
 always_comb begin : pass_flags

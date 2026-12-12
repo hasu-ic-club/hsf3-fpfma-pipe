@@ -12,7 +12,7 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 0.3
+// RELEASE VERSION: 0.4
 // VERSION DESCRIPTION: Add area optimization export
 //-------------------------------------------------------------------------
 // RELEASES:
@@ -22,6 +22,11 @@
 //          group and exponent limit in parallel
 // 0.3        O. Tsusaki    2026/12/12    Export the lead valid flag used to
 //          determine the exact zero flag
+// 0.4        O. Tsusaki    2026/12/13    Remove unused parameters.
+//                                        Export SUM_WIDTH to user.
+//                                        We found lead_hi_out's MSB is
+//                                        equivalent to lead_valid, so we
+//                                        removed it.
 //-------------------------------------------------------------------------
 // PURPOSE: Renormalization module to select an overlapping
 //          coarse window for result renormalization
@@ -31,7 +36,7 @@
 // PARAMETER NAME    RANGE          DESCRIPTION               DEFAULT VALUE
 // MANTISSA_WIDTH    1-128          Mantissa bit width        23
 // WINDOW_HI_WIDTH                  Signed window limit width 12
-// SUM_WIDTH                        AALU sum width            ALIGNED_WIDTH + 1
+// SUM_WIDTH                        AALU sum width            75
 //-FHDR--------------------------------------------------------------------
 
 `include "hs_ifr_global.svh"
@@ -48,9 +53,7 @@ import hsf3_typedef_pkg::*;
 #(
     parameter  int MANTISSA_WIDTH  = 23,
     parameter  int WINDOW_HI_WIDTH = 12,
-    `LP_MODULE int FULL_PROD_WIDTH = 2 * (MANTISSA_WIDTH + 1),
-    `LP_MODULE int ALIGNED_WIDTH   = FULL_PROD_WIDTH + 2,
-    `LP_MODULE int SUM_WIDTH       = ALIGNED_WIDTH + 1,
+    parameter int  SUM_WIDTH       = 75,
     `LP_MODULE int EXT_MANT_WIDTH  = MANTISSA_WIDTH + 1,
     `LP_MODULE int WINDOW_WIDTH    = EXT_MANT_WIDTH + RENORM_WINDOW_EXTRA_BITS,
     `LP_MODULE int LEAD_IDX_WIDTH  = $clog2(SUM_WIDTH + 1) + 1
@@ -64,8 +67,7 @@ import hsf3_typedef_pkg::*;
     output logic                       [WINDOW_WIDTH - 1:0]    coarse_window_out,  // Coarse window
     output renorm_fine_off_t                                   fine_offset_out,    // Fine offset in the window
     output logic                                               coarse_sticky_out,  // Coarse sticky bit
-    output logic                signed [LEAD_IDX_WIDTH - 1:0]  lead_hi_out,        // Most 1 bit location of mantissa
-    output logic                                               lead_valid_out
+    output logic                signed [LEAD_IDX_WIDTH - 1:0]  lead_hi_out         // Most 1 bit location of mantissa
 );
 
 localparam        int GROUP_SIZE                            = 1 << RENORM_FINE_OFFSET_WIDTH;
@@ -134,7 +136,6 @@ assign padded_sum                                           = {{PAD_HIGH{1'b0}},
 
 // Select the higher group before comparing offsets within the same group.
 assign lead_valid                                           = |lead_nonzero;
-assign lead_valid_out                                       = lead_valid;
 
 // Assign which group is the lower bound in
 assign limit_group                                          = grp_idx_t'($unsigned(limit_hi_in) >> RENORM_FINE_OFFSET_WIDTH);

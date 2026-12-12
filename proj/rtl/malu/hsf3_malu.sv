@@ -12,14 +12,21 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 0.2
-// VERSION DESCRIPTION: First Edition
+// RELEASE VERSION: 1.0
+// VERSION DESCRIPTION: New optimized pipeline for PPA
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
 // 0.1        O. Tsusaki    2026/11/23    First Edition
 // 0.2        O. Tsusaki    2026/11/24    Optimized pipeline adjusted this
 //                                        stage to second stage
+// 1.0        O. Tsusaki    2026/12/13    New optimized pipeline for PPA
+//                                        - Move operand C's pre-align to
+//                                          this stage.
+//                                        - Split shifted C into HIGH and LOW
+//                                          bits, which only LOW bits needed
+//                                          to be multiplexed with bypass mantissa,
+//                                          and be added with product.
 //-------------------------------------------------------------------------
 // PURPOSE: Multiplier arithmetic logic unit (stage) for pipelined FMA
 //
@@ -49,8 +56,10 @@ import hsf3_typedef_pkg::*;
     `LP_MODULE int REXP_WIDTH       = hs_math_basic_pkg::max(EXPONENT_WIDTH, LZC_WIDTH) + 1,
     `LP_MODULE int REXP_SUM_WIDTH   = REXP_WIDTH + 2,
     `LP_MODULE int FULL_PROD_WIDTH  = MANTISSA_WIDTH * 2 + 2,
-    `LP_MODULE int ALIGNED_WIDTH    = FULL_PROD_WIDTH + 2,
-    `LP_MODULE int SFT_AMOUNT_WIDTH = $clog2(ALIGNED_WIDTH + 1)
+    `LP_MODULE int PROD_GUARD_PAD   = (MANTISSA_WIDTH == 1) ? 1 : 0,   // Only needed when M = 1
+    `LP_MODULE int ADD_LOW_WIDTH    = FULL_PROD_WIDTH + PROD_GUARD_PAD,
+    `LP_MODULE int ADD_HIGH_WIDTH   = MANTISSA_WIDTH + 3,
+    `LP_MODULE int ALIGNED_WIDTH    = ADD_LOW_WIDTH + ADD_HIGH_WIDTH
 )
 (
     // Pre-normalized operands and exponents
@@ -63,23 +72,28 @@ import hsf3_typedef_pkg::*;
 
     // Raw product and C mantissa for AALU
     output logic                  [FULL_PROD_WIDTH - 1:0]   prod_mant_out,
-    output logic                  [MANTISSA_WIDTH:0]        c_mant_out,
+    output logic                  [ALIGNED_WIDTH - 1:0]     c_aligned_out,
     output logic           signed [REXP_SUM_WIDTH - 1:0]    exp_base_out,
-    output logic                  [SFT_AMOUNT_WIDTH - 1:0]  sft_amount_out,
-    output logic                                            shift_prod_out,
-    output logic                                            cmp_mant_en_out,
     output malu_flags_s                                     flags_out
 );
 
-typedef logic signed [REXP_SUM_WIDTH - 1:0]    rexp_sum_t;
-typedef logic        [REXP_SUM_WIDTH - 1:0]    exp_gap_t;
-typedef logic        [SFT_AMOUNT_WIDTH - 1:0]  sft_amount_t;
+// Pre-shift operand C for align and add
+localparam int C_SHIFT_WIDTH    = ALIGNED_WIDTH + 1;
+localparam int C_ANCHOR_EXP_OFF = MANTISSA_WIDTH + 4;
+localparam int SFT_AMT_WIDTH    = $clog2(C_SHIFT_WIDTH + 1);
+localparam int EXP_CALC_WIDTH   = REXP_SUM_WIDTH + 1;
 
-rexp_sum_t    c_exp_ext;
-rexp_sum_t    exp_diff;
-exp_gap_t     exp_gap;
-sft_amount_t  sft_amount;
-logic         align_en;
+typedef logic signed [REXP_SUM_WIDTH - 1:0] rexp_sum_t;
+typedef logic signed [EXP_CALC_WIDTH - 1:0] exp_calc_t;
+typedef logic [SFT_AMT_WIDTH - 1:0] sft_amt_t;
+typedef logic [C_SHIFT_WIDTH - 1:0] c_sft_data_t;
+
+exp_calc_t     prod_anchor_exp;
+exp_calc_t     sft_amt_raw;
+sft_amt_t      c_sft_amt;
+logic          c_very_large;                                // Compare with product result
+
+c_sft_data_t   c_shifted;
 
 // Core multiplier for A and B's mantissa
 hsf3_cmul #(
@@ -92,36 +106,72 @@ cmul_inst
     .result_out(prod_mant_out)
 );
 
-// Align against the raw product exponent to avoid waiting for its highest bit.
-assign c_exp_ext              = rexp_sum_t'(c_exp_or_pass_in);
-assign exp_diff               = prod_exp_in - c_exp_ext;
-assign exp_gap                = $unsigned(exp_diff[REXP_SUM_WIDTH - 1] ? -exp_diff : exp_diff);
-assign sft_amount             = (exp_gap >= exp_gap_t'(ALIGNED_WIDTH)) ?
-    sft_amount_t'(ALIGNED_WIDTH) : sft_amount_t'(exp_gap);
+// Calculate the pre-shift amount of C operand
+assign prod_anchor_exp        = exp_calc_t'(prod_exp_in) + exp_calc_t'(C_ANCHOR_EXP_OFF);
+assign sft_amt_raw            = prod_anchor_exp - exp_calc_t'(c_exp_or_pass_in);
 
-assign align_en               = !flags_in.result_pass && !flags_in.c_zero;
-assign shift_prod_out         = align_en && exp_diff[REXP_SUM_WIDTH - 1];
-assign cmp_mant_en_out        = align_en &&
-    ((exp_diff == rexp_sum_t'(0)) || (exp_diff == rexp_sum_t'(-1)));
-assign sft_amount_out         = align_en ? sft_amount : '0;
+//  If C shifter amount < 0, it means C is too large than
+//  the product result, and full product can be seen as a sticky
+assign c_very_large           = !flags_in.c_zero && (sft_amt_raw < exp_calc_t'(0));
 
-always_comb begin : exp_base_sel
-    if (flags_in.result_pass) begin
-        exp_base_out          = c_exp_ext;
+always_comb begin : c_sft_amt_dete
+    if (flags_in.result_pass || flags_in.c_zero || c_very_large) begin
+        c_sft_amt = '0;
+    end
+    else if (sft_amt_raw >= exp_calc_t'(C_SHIFT_WIDTH)) begin
+        c_sft_amt = sft_amt_t'(C_SHIFT_WIDTH);
     end
     else begin
-        exp_base_out          = shift_prod_out ? c_exp_ext : prod_exp_in;
+        c_sft_amt = sft_amt_raw[SFT_AMT_WIDTH - 1:0];
+    end
+end : c_sft_amt_dete
+
+hsf3_narrow_jam_rshift #(
+    .IN_DATA_WIDTH    (MANTISSA_WIDTH + 1),
+    .OUT_DATA_WIDTH   (C_SHIFT_WIDTH     ),
+    .SFT_AMOUNT_WIDTH (SFT_AMT_WIDTH     ),
+    .RADIX_EXP2       (2                 ),
+    .JAM_GRP_SIZE_EXP2(2                 )
+)
+c_align_rsft_inst
+(
+    .data_in (c_mant_in),
+    .sft_in  (c_sft_amt),
+    .data_out(c_shifted)
+);
+
+assign flags_out.c_sft_sticky = c_shifted[0];
+
+always_comb begin : c_aligned_out_bypass
+    // Higher bits are passed directly
+    c_aligned_out[ADD_LOW_WIDTH +: ADD_HIGH_WIDTH]  =
+        c_shifted[1 + ADD_LOW_WIDTH +: ADD_HIGH_WIDTH];
+    c_aligned_out[ADD_LOW_WIDTH - 1:MANTISSA_WIDTH] =
+        c_shifted[1 + MANTISSA_WIDTH +: (ADD_LOW_WIDTH - MANTISSA_WIDTH)];
+
+    // Lower bits need to selected from shifted result or
+    // bypass C mantissa
+    c_aligned_out[MANTISSA_WIDTH - 1:0]             = flags_in.result_pass ?
+        c_mant_in[MANTISSA_WIDTH - 1:0] :
+        c_shifted[1 +: MANTISSA_WIDTH];
+end : c_aligned_out_bypass
+
+// Exponent base determine
+always_comb begin : exp_base_sel
+    if (flags_in.result_pass) begin
+        exp_base_out = rexp_sum_t'(c_exp_or_pass_in);
+    end
+    else if (c_very_large) begin
+        exp_base_out = rexp_sum_t'(c_exp_or_pass_in);
+    end
+    else begin
+        exp_base_out = prod_exp_in + rexp_sum_t'(C_ANCHOR_EXP_OFF);
     end
 end : exp_base_sel
 
-// Determine the add/sub flag by sign
+// Determine addition or substraction
 assign flags_out.add_sub      = !flags_in.result_pass && !flags_in.c_zero &&
     (flags_in.prod_sign ^ flags_in.c_sign);
-
-// Pass C mantissa and flags
-always_comb begin : pass_c_mant
-    c_mant_out = c_mant_in;
-end : pass_c_mant
 
 // Pass the flags
 always_comb begin : pass_flags
