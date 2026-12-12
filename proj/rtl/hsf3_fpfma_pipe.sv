@@ -12,8 +12,8 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 0.4
-// VERSION DESCRIPTION: Apply architecture optimization
+// RELEASE VERSION: 0.5
+// VERSION DESCRIPTION: Add DAZ/FTZ mode
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
@@ -38,6 +38,13 @@
 //                                          minimized logic path. Also, same logic
 //                                          of adders can be merged by advanced
 //                                          synthesis tools.
+// 0.5         O. Tsusaki   2026/12/13    Add DAZ/FTZ option parameter.
+//                                        - Enable DAZ (Denormals Are Zeros) and
+//                                          FTZ (Flush-to-Zero) will significantly
+//                                          reduce area and improve the performance.
+//                                          DAZ/FTZ mode is widely used in AI and DSP,
+//                                          as these workloads rarely require
+//                                          subnormal numbers.
 //-------------------------------------------------------------------------
 // PURPOSE: Pipelined floating-point fused multipy-adder (FMA)
 //
@@ -55,6 +62,8 @@
 //                                   breaks the path of the READY
 //                                   signal, improves the timing
 //                                   of cascaded modules.
+// EN_DAZ_FTZ_MODE   BOOL_FALSE/     Enable DAZ/FTZ mode            BOOL_FALSE
+//                   BOOL_TRUE
 //-FHDR--------------------------------------------------------------------
 
 `include "hs_ifr_global.svh"
@@ -75,6 +84,7 @@ import hsf3_typedef_pkg::*;
     parameter int             MANTISSA_WIDTH    = 23,
     parameter fp_round_mode_e FP_ROUND_MODE     = FP_ROUND_MODE_TIES_TO_EVEN,
     parameter bool_e          EN_LAST_CTRL_PIPE = BOOL_FALSE,
+    parameter bool_e          EN_DAZ_FTZ_MODE   = BOOL_FALSE,
     `LP_MODULE int OP_WIDTH = 1 + EXPONENT_WIDTH + MANTISSA_WIDTH
 )
 (
@@ -126,7 +136,7 @@ typedef struct packed
 {
     fp_ext_mant_t   mant_a;
     fp_ext_mant_t   mant_b;
-    fp_ext_mant_t   c_mant;
+    fp_ext_mant_t   mant_c;
     prod_rexp_t     prod_exp;
     rexp_t          c_exp_or_pass;
     preproc_flags_s flags;
@@ -190,9 +200,10 @@ rnd_pack_out_dp_s        output_dp;
 
 // Stage I: Operand preprocessing
 hsf3_preproc #(
-    .EXPONENT_WIDTH(EXPONENT_WIDTH),
-    .MANTISSA_WIDTH(MANTISSA_WIDTH),
-    .FP_ROUND_MODE (FP_ROUND_MODE )
+    .EXPONENT_WIDTH (EXPONENT_WIDTH ),
+    .MANTISSA_WIDTH (MANTISSA_WIDTH ),
+    .FP_ROUND_MODE  (FP_ROUND_MODE  ),
+    .EN_DAZ_MODE    (EN_DAZ_FTZ_MODE)
 )
 preproc_inst (
     .op_a_in          (op_a_in                  ),
@@ -200,7 +211,7 @@ preproc_inst (
     .op_c_in          (op_c_in                  ),
     .mant_a_out       (preproc_out.mant_a       ),
     .mant_b_out       (preproc_out.mant_b       ),
-    .c_mant_out       (preproc_out.c_mant       ),
+    .mant_c_out       (preproc_out.mant_c       ),
     .prod_exp_out     (preproc_out.prod_exp     ),
     .c_exp_or_pass_out(preproc_out.c_exp_or_pass),
     .flags_out        (preproc_out.flags        )
@@ -238,7 +249,7 @@ hsf3_malu #(
 malu_inst (
     .mant_a_in       (malu_in.mant_a       ),
     .mant_b_in       (malu_in.mant_b       ),
-    .c_mant_in       (malu_in.c_mant       ),
+    .mant_c_in       (malu_in.mant_c       ),
     .prod_exp_in     (malu_in.prod_exp     ),
     .c_exp_or_pass_in(malu_in.c_exp_or_pass),
     .flags_in        (malu_in.flags        ),
@@ -313,8 +324,9 @@ aalu_renorm_pipe_inst
 
 // Stage IV: Result renormalization
 hsf3_renorm #(
-    .EXPONENT_WIDTH(EXPONENT_WIDTH),
-    .MANTISSA_WIDTH(MANTISSA_WIDTH)
+    .EXPONENT_WIDTH(EXPONENT_WIDTH ),
+    .MANTISSA_WIDTH(MANTISSA_WIDTH ),
+    .EN_FTZ_MODE   (EN_DAZ_FTZ_MODE)
 )
 renorm_inst (
     .mant_sum_in      (renorm_in.mant_sum       ),
@@ -353,9 +365,10 @@ renorm_rnd_pack_pipe_inst
 
 // Stage V: Round and pack the result
 hsf3_rnd_pack #(
-    .EXPONENT_WIDTH(EXPONENT_WIDTH),
-    .MANTISSA_WIDTH(MANTISSA_WIDTH),
-    .FP_ROUND_MODE (FP_ROUND_MODE )
+    .EXPONENT_WIDTH(EXPONENT_WIDTH ),
+    .MANTISSA_WIDTH(MANTISSA_WIDTH ),
+    .FP_ROUND_MODE (FP_ROUND_MODE  ),
+    .EN_FTZ_MODE   (EN_DAZ_FTZ_MODE)
 )
 rnd_pack_inst (
     .coarse_window_in(rnd_pack_in.coarse_window    ),

@@ -65,7 +65,7 @@ import hsf3_typedef_pkg::*;
     // Pre-normalized operands and exponents
     input  logic                  [MANTISSA_WIDTH:0]        mant_a_in,
     input  logic                  [MANTISSA_WIDTH:0]        mant_b_in,
-    input  logic                  [MANTISSA_WIDTH:0]        c_mant_in,
+    input  logic                  [MANTISSA_WIDTH:0]        mant_c_in,
     input  logic           signed [REXP_SUM_WIDTH - 1:0]    prod_exp_in,
     input  logic           signed [REXP_WIDTH - 1:0]        c_exp_or_pass_in,
     input  preproc_flags_s                                  flags_in,
@@ -135,7 +135,7 @@ hsf3_narrow_jam_rshift #(
 )
 c_align_rsft_inst
 (
-    .data_in (c_mant_in),
+    .data_in (mant_c_in),
     .sft_in  (c_sft_amt),
     .data_out(c_shifted)
 );
@@ -152,7 +152,7 @@ always_comb begin : c_aligned_out_bypass
     // Lower bits need to selected from shifted result or
     // bypass C mantissa
     c_aligned_out[MANTISSA_WIDTH - 1:0]             = flags_in.result_pass ?
-        c_mant_in[MANTISSA_WIDTH - 1:0] :
+        mant_c_in[MANTISSA_WIDTH - 1:0] :
         c_shifted[1 +: MANTISSA_WIDTH];
 end : c_aligned_out_bypass
 

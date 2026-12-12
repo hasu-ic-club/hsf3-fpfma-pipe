@@ -12,26 +12,29 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 0.2
-// VERSION DESCRIPTION: Add EN_LAST_CTRL_PIPE parameter
+// RELEASE VERSION: 0.3
+// VERSION DESCRIPTION: Add EN_DAZ_FTZ_MODE parameter
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
 // 0.1        O. Tsusaki    2026/11/24    Initial version
 // 0.2        O. Tsusaki    2026/12/9     Add EN_LAST_CTRL_PIPE parameter
+// 0.3        O. Tsusaki    2026/12/13    Add EN_DAZ_FTZ_MODE parameter
 //-------------------------------------------------------------------------
 // PURPOSE: Cocotb testbench DUV wrapper for HSF3
 //          This wrapper solved the problem that FP_ROUND_MODE can no be passed
 //          as an enumeratable item in some simulator
 //-------------------------------------------------------------------------
 // PARAMETERS:
-// PARAMETER NAME  RANGE           DESCRIPTION             DEFAULT VALUE
-// EXPONENT_WIDTH  1-32            Exponent bit width      8
-// MANTISSA_WIDTH  1-128           Mantissa bit width      23
-// FP_ROUND_MODE   fp_round_mode_e Floating point rounding FP_ROUND_MODE_TIES_TO_EVEN
-//                                 mode
-// EN_LAST_CTRL_PIPE int           Enable last control     0
-//                                 pipeline registers
+// PARAMETER NAME    RANGE           DESCRIPTION             DEFAULT VALUE
+// EXPONENT_WIDTH    1-32            Exponent bit width      8
+// MANTISSA_WIDTH    1-128           Mantissa bit width      23
+// FP_ROUND_MODE     fp_round_mode_e Floating point rounding FP_ROUND_MODE_TIES_TO_EVEN
+//                                   mode
+// EN_LAST_CTRL_PIPE int             Enable last control     0
+//                                   pipeline registers
+// EN_DAZ_FTZ_MODE   int             Enable DAZ/FTZ mode     0
+//
 //-FHDR--------------------------------------------------------------------
 
 `include "hs_ifr_global.svh"
@@ -52,6 +55,7 @@ import hsf3_typedef_pkg::fp_round_mode_e;
     parameter int MANTISSA_WIDTH    = 23,
     parameter int FP_ROUND_MODE     = 0,
     parameter int EN_LAST_CTRL_PIPE = 0,
+    parameter int EN_DAZ_FTZ_MODE   = 0,
     `LP_MODULE int OP_WIDTH = 1 + EXPONENT_WIDTH + MANTISSA_WIDTH
 )
 (
@@ -81,6 +85,7 @@ import hsf3_typedef_pkg::fp_round_mode_e;
     output logic [31:0]           tb_mantissa_width,
     output logic [31:0]           tb_fp_round_mode,
     output logic [31:0]           tb_en_last_ctrl_pipe,
+    output logic [31:0]           tb_en_daz_ftz_mode,
     output logic [31:0]           tb_pipeline_latency
 );
 
@@ -88,7 +93,8 @@ hsf3_fpfma_pipe #(
     .EXPONENT_WIDTH   (EXPONENT_WIDTH                 ),
     .MANTISSA_WIDTH   (MANTISSA_WIDTH                 ),
     .FP_ROUND_MODE    (fp_round_mode_e'(FP_ROUND_MODE)),
-    .EN_LAST_CTRL_PIPE(bool_e'(EN_LAST_CTRL_PIPE)     )
+    .EN_LAST_CTRL_PIPE(bool_e'(EN_LAST_CTRL_PIPE)     ),
+    .EN_DAZ_FTZ_MODE  (bool_e'(EN_DAZ_FTZ_MODE)       )
 )
 duv
 (
@@ -111,6 +117,7 @@ assign tb_exponent_width    = 32'(EXPONENT_WIDTH);
 assign tb_mantissa_width    = 32'(MANTISSA_WIDTH);
 assign tb_fp_round_mode     = 32'(FP_ROUND_MODE);
 assign tb_en_last_ctrl_pipe = 32'(EN_LAST_CTRL_PIPE);
+assign tb_en_daz_ftz_mode   = 32'(EN_DAZ_FTZ_MODE);
 assign tb_pipeline_latency  = 32'(5);
 
 endmodule : hsf3_fpfma_pipe_tb_wrap

@@ -12,7 +12,7 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 0.4
+// RELEASE VERSION: 0.5
 // VERSION DESCRIPTION: Add area optimization export
 //-------------------------------------------------------------------------
 // RELEASES:
@@ -27,6 +27,7 @@
 //                                        We found lead_hi_out's MSB is
 //                                        equivalent to lead_valid, so we
 //                                        removed it.
+// 0.5        O. Tsusaki    2026/12/13    Add support to FTZ mode
 //-------------------------------------------------------------------------
 // PURPOSE: Renormalization module to select an overlapping
 //          coarse window for result renormalization
@@ -37,6 +38,8 @@
 // MANTISSA_WIDTH    1-128          Mantissa bit width        23
 // WINDOW_HI_WIDTH                  Signed window limit width 12
 // SUM_WIDTH                        AALU sum width            75
+// EN_FTZ_MODE       BOOL_FALSE/    Enable FTZ mode           BOOL_FALSE
+//                   BOOL_TRUE
 //-FHDR--------------------------------------------------------------------
 
 `include "hs_ifr_global.svh"
@@ -50,10 +53,12 @@
 // Renormalization module to select an overlapping coarse window for result renormalization
 module hsf3_renorm_coarse_sft
 import hsf3_typedef_pkg::*;
+import hs_ifr_misc_typedefs_pkg::*;
 #(
-    parameter  int MANTISSA_WIDTH  = 23,
-    parameter  int WINDOW_HI_WIDTH = 12,
-    parameter int  SUM_WIDTH       = 75,
+    parameter int    MANTISSA_WIDTH  = 23,
+    parameter int    WINDOW_HI_WIDTH = 12,
+    parameter int    SUM_WIDTH       = 75,
+    parameter bool_e EN_FTZ_MODE     = BOOL_FALSE,
     `LP_MODULE int EXT_MANT_WIDTH  = MANTISSA_WIDTH + 1,
     `LP_MODULE int WINDOW_WIDTH    = EXT_MANT_WIDTH + RENORM_WINDOW_EXTRA_BITS,
     `LP_MODULE int LEAD_IDX_WIDTH  = $clog2(SUM_WIDTH + 1) + 1
@@ -72,7 +77,9 @@ import hsf3_typedef_pkg::*;
 
 localparam        int GROUP_SIZE                            = 1 << RENORM_FINE_OFFSET_WIDTH;
 localparam        int PAD_LOW                               = MANTISSA_WIDTH + 2;
-localparam        int VALID_WINDOW_COUNT                    = SUM_WIDTH + PAD_LOW;
+localparam        int VALID_WINDOW_COUNT                    = (EN_FTZ_MODE == BOOL_TRUE) ?
+SUM_WIDTH : (SUM_WIDTH + PAD_LOW);
+
 localparam        int GROUP_COUNT                           = (VALID_WINDOW_COUNT + GROUP_SIZE - 1) / GROUP_SIZE;
 localparam        int LEAD_GROUP_COUNT                      = (SUM_WIDTH + GROUP_SIZE - 1) / GROUP_SIZE;
 localparam        int PAD_HIGH                              = GROUP_COUNT * GROUP_SIZE - SUM_WIDTH;
@@ -108,20 +115,6 @@ grp_idx_t             lead_group;                                               
 renorm_fine_off_t     lead_offset;                                                                               // Most 1 bit position in most non-zero group
 logic                 lead_valid;                                                                                // Mantissa contains at least one set bit
 
-// Exponent limit decode
-grp_idx_t             limit_group;                                                                               // Limited lower bound group
-renorm_fine_off_t     limit_offset;                                                                              // Offset in corresponding group
-logic                 limit_past_window;                                                                         // Indicate the lower bound is passed the selectable window
-logic                 limit_valid;                                                                               // Exponent lower bound group valid
-
-// Window selection control
-logic                 take_limit_group;                                                                          // Use lower bound group as coarse window
-
-//  Use lower bound group's in-group offset for coarse window
-//  Note: This can be set when lower bound group is same as the lead group
-//        We should confirm the offset of most 1 bit is not at left of bound
-logic                 take_limit_offset;
-
 grp_idx_t             group_sel;                                                                                 // Finally selected group
 logic                 window_empty;                                                                              // No valid window to select
 
@@ -132,27 +125,72 @@ coarse_data_s         selected_data;
 // Pad the summary mantissa
 // Note: We should use padded bits to select continous window from mantissa
 //       for ANY selectable group
-assign padded_sum                                           = {{PAD_HIGH{1'b0}}, mant_sum_in, {PAD_LOW{1'b0}}};
+`GENERATE_START
+if (PAD_HIGH > 0) begin : g_pad_high
+    assign padded_sum        = {{PAD_HIGH{1'b0}}, mant_sum_in, {PAD_LOW{1'b0}}};
+end : g_pad_high
+else begin : g_no_pad_high
+    assign padded_sum        = {mant_sum_in, {PAD_LOW{1'b0}}};
+end : g_no_pad_high
+`GENERATE_END
 
-// Select the higher group before comparing offsets within the same group.
-assign lead_valid                                           = |lead_nonzero;
+`GENERATE_START
+if (EN_FTZ_MODE == BOOL_FALSE) begin : g_prec_window_sel
+    // Exponent limit decode
+    grp_idx_t             limit_group;       // Limited lower bound group
+    renorm_fine_off_t     limit_offset;      // Offset in corresponding group
+    logic                 limit_past_window; // Indicate the lower bound is passed the selectable window
+    logic                 limit_valid;       // Exponent lower bound group valid
 
-// Assign which group is the lower bound in
-assign limit_group                                          = grp_idx_t'($unsigned(limit_hi_in) >> RENORM_FINE_OFFSET_WIDTH);
-assign limit_offset                                         = renorm_fine_off_t'(limit_hi_in);
+    // Window selection control
+    logic                 take_limit_group;  // Use lower bound group as coarse window
 
-assign limit_past_window                                    = (limit_hi_in >= $bits(limit_hi_in)'(VALID_WINDOW_COUNT));
-assign limit_valid                                          = !limit_hi_in[WINDOW_HI_WIDTH - 1] && !limit_past_window;
+    //  Use lower bound group's in-group offset for coarse window
+    //  Note: This can be set when lower bound group is same as the lead group
+    //        We should confirm the offset of most 1 bit is not at left of bound
+    logic                 take_limit_offset;
 
-// Determine which group (generated by lead of limited by exponent)
-// should be the coarse window
-assign take_limit_group                                     = limit_valid && (!lead_valid || (limit_group > lead_group));
-assign take_limit_offset                                    = take_limit_group ||
-    (limit_valid && lead_valid && (limit_group == lead_group) && (limit_offset > lead_offset));
+    // Assign which group is the lower bound in
+    assign limit_group       = grp_idx_t'($unsigned(limit_hi_in) >> RENORM_FINE_OFFSET_WIDTH);
+    assign limit_offset      = renorm_fine_off_t'(limit_hi_in);
 
-// Select the valid window
-assign group_sel                                            = take_limit_group ? limit_group : lead_group;
-assign window_empty                                         = limit_past_window || (!lead_valid && !limit_valid);
+    assign limit_past_window = (limit_hi_in >= $bits(limit_hi_in)'(VALID_WINDOW_COUNT));
+    assign limit_valid       = !limit_hi_in[WINDOW_HI_WIDTH - 1] && !limit_past_window;
+
+    // Determine which group (generated by lead of limited by exponent)
+    // should be the coarse window
+    assign take_limit_group  = limit_valid && (!lead_valid || (limit_group > lead_group));
+    assign take_limit_offset = take_limit_group ||
+        (limit_valid && lead_valid && (limit_group == lead_group) && (limit_offset > lead_offset));
+
+    // Select the valid window
+    assign group_sel         = take_limit_group ? limit_group : lead_group;
+    assign window_empty      = limit_past_window || (!lead_valid && !limit_valid);
+
+    // An empty window can still round to the smallest subnormal.
+    always_comb begin : window_out
+        coarse_window_out = selected_data.window;
+        fine_offset_out   = window_empty ? '0 : (take_limit_offset ? limit_offset : lead_offset);
+        coarse_sticky_out = window_empty ? lead_valid : selected_data.sticky;
+    end : window_out
+end : g_prec_window_sel
+else begin : g_ftz_window_sel
+    // For linter
+    logic _unused_limit_ok;
+
+    assign group_sel         = lead_group;
+    assign window_empty      = !lead_valid;
+
+    always_comb begin : window_out
+        coarse_window_out = selected_data.window;
+        fine_offset_out   = window_empty ? '0 : lead_offset;
+        coarse_sticky_out = selected_data.sticky;
+    end : window_out
+
+    // For linter
+    assign _unused_limit_ok  = &{1'b0, limit_hi_in};
+end : g_ftz_window_sel
+`GENERATE_END
 
 // Output the most 1 bit location of mantissa
 assign lead_hi_out                                          = lead_valid ? lead_idx_t'({lead_group, lead_offset}) : '1;
@@ -169,6 +207,9 @@ always_comb begin : encode_lead_group
 end : encode_lead_group
 
 // Generate lead groups
+// Select the higher group before comparing offsets within the same group.
+assign lead_valid        = |lead_nonzero;
+
 `GENERATE_START
 for (genvar group_id = 0; group_id < LEAD_GROUP_COUNT; group_id++) begin : gen_lead_group
     // Each group
@@ -234,7 +275,7 @@ end : gen_bank
 
 // Take the final selected window (selected bank)
 if (BANK_COUNT == 1) begin : gen_single_bank
-    assign selected_data = window_empty ? '0 : bank_data[0];
+    assign selected_data     = window_empty ? '0 : bank_data[0];
 end : gen_single_bank
 else begin : gen_multiple_banks
     typedef logic [GROUP_IDX_WIDTH - CANDIDATE_IDX_WIDTH - 1:0] bank_idx_t;
@@ -259,12 +300,5 @@ else begin : gen_multiple_banks
     end : combine_banks
 end : gen_multiple_banks
 `GENERATE_END
-
-// An empty window can still round to the smallest subnormal.
-always_comb begin : window_out
-    coarse_window_out = selected_data.window;
-    fine_offset_out   = window_empty ? '0 : (take_limit_offset ? limit_offset : lead_offset);
-    coarse_sticky_out = window_empty ? lead_valid : selected_data.sticky;
-end : window_out
 
 endmodule : hsf3_renorm_coarse_sft

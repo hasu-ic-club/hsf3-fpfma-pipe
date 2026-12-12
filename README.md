@@ -11,47 +11,7 @@ It can be configured to support various floating point formats by adjusting the 
 This IP is pipelined to achieve high throughput, making it suitable for applications requiring fast floating point arithmetic operations.
 
 ## Recent Updates
-
-### Dec 13, 2026
-Applied architecture optimizations to stage II (MALU) and stage III (AALU):
-- Pre-aligned operand `C` in stage II (MALU) in parallel with mantissa multiplication (`hsf3_cmul`), so only operand `C` is shifted while the product stays fixed. This removes the alignment shifter, operand swap mux, and magnitude comparator from stage III (AALU) and relieves its timing pressure.
-- Replaced `hsf3_jam_rshift` with a new narrow-input jam shifter (`hsf3_narrow_jam_rshift`) for aligning operand `C`, expanding stage widths gradually from the narrow input width and limiting sticky-bit reduction to the input bits to reduce area and improve fMax.
-- Used dual parallel low-bit adders (`hsf3_cadder` with `carry_in = 0/1`) in stage III (AALU) along with a `+1/-1` adjustment on the upper bits of `C` to shorten the add/subtract path, while keeping the two adders' input logic symmetric so synthesis tools can merge shared logic.
-
-### Dec 12, 2026
-Applied following area and timing optimizations:
-- Moved exact zero determination from stage III (AALU) to stage IV (Renorm), reusing the coarse shifter's leading-nonzero (`lead_valid`) flag instead of a dedicated comparator and tail-zero check, reducing area.
-- Narrowed the bypass output mux in stage III (AALU) to only the lower `MANTISSA_WIDTH` bits of the mantissa sum and forwarded the upper bits directly, saving area and shortening the adder output path.
-- Propagated NaN and Inf bypass flags from stage I (Preproc) through the pipeline and replaced the final-stage boundary value detector (`hsf3_bvd`) in stage V (Round and Pack) with simple flag logic, reducing area and removing the post-mux classification delay from the output exception path.
-
-### Dec 10, 2026
-Replaced the Xcelium-only Makefile with a Pytest-driven verification and static lint suite (`test/`) built on **FuseSoC + Edalize Flow API + Cocotb 2.0**, supporting **Verilator** (default), **Cadence Xcelium**, and **Synopsys VCS**, along with **Slang / Verilator / Verible** static linting and GitHub Actions CI.
-
-We've migrated from the MIT License to the **SHL-2.1 License**!
-
-Don't worry, SHL-2.1 is a hardware-focused license based on Apache License 2.0, designed to remain just as permissive as the MIT License while addressing the specific needs of hardware design.
-
-For more details, please refer to the [License](#license) section.
-
-### Dec 7, 2026
-Added a new boolean parameter (`EN_LAST_CTRL_PIPE`) to optionally enable control-signal registers in the last pipeline stage.
-This increases area slightly but breaks the combinational `READY` path, improving timing in cascaded computation module chains.
-
-### PM, Nov 25, 2026
-Use new exact zero determination logic.
-The AALU checks only higher-bit equality and all-zero on the product's lower bits for exact zero determination. This avoids a large comparator and reduces area.
-
-Stage IV (Renorm) now finds the leading nonzero group and computes the exponent limit in parallel.
-It selects the coarse window directly by group index and resolves the fine offset separately. This removes the full leading-zero count and scaling carry chain from the coarse window selection path, improving fMax.
-
-### AM, Nov 25, 2026
-Use new jam right shifter to optimize fMax.
-This new jam shifter generates the sticky bit in parallel alongside the radix-N right shifter, removing the serial sticky-bit reduction from the critical path.
-
-### Nov 24, 2026
-- Moved mantissa multiplication to stage II (MALU). Stage I (Preproc) detects special values and normalizes subnormal inputs; stage II compares the raw product exponent and the exponent of `C` to determine the alignment shift in parallel with multiplication.
-- Merged the alignment shifters into one radix-4 right shifter in stage III (AALU), so stage II can forward the narrow, unaligned mantissa of `C`. For close exponents, a fixed-slice magnitude comparison runs alongside the shift so the adder can negate the smaller operand in place for subtraction.
-- Split result renormalization across two stages: stage IV (Renorm) selects a coarse window and saves a sticky bit; stage V (Round and Pack) uses a 3-bit offset to extract the mantissa and complete the GRS bits before rounding.
+See the [CHANGES](CHANGES) file for the full update log.
 
 ## Features
 - Fully pipelined architecture with II = 1
@@ -62,8 +22,30 @@ This new jam shifter generates the sticky bit in parallel alongside the radix-N 
   - Round Toward Positive Infinity (`2`)
   - Round Toward Negative Infinity (`3`)
 - Optional last-stage control pipeline registers (`EN_LAST_CTRL_PIPE`) to break `READY` timing paths
+- Optional DAZ/FTZ mode (`EN_DAZ_FTZ_MODE`) for lower area and higher fMax when subnormals are not needed
 - Full IEEE 754 exception handling for NaN, Infinity, signed zeros, and subnormal operands/results
 - Multi-simulator Cocotb verification (Verilator, Cadence Xcelium, Synopsys VCS) and multi-tool static lint (Slang, Verilator, Verible)
+
+## Performance
+
+### FPGA
+Post-synthesis estimates from Synplify (`W-2024.09`) targeting Xilinx Kintex UltraScale+ `XCKU5P-FFVA676-1-E` at `350.0 MHz` (`disable_io_insertion = true`, [`eval_timing_constraint.sdc`](proj/constraints/fpga_eval/eval_timing_constraint.sdc)), with `EXPONENT_WIDTH = 8`, `MANTISSA_WIDTH = 23`, `FP_ROUND_MODE = 0` (RNE), and `EN_LAST_CTRL_PIPE = 0`:
+
+| Configuration | `EN_DAZ_FTZ_MODE` | Latency | II | LUTs | FFs | DSP48 | Est. fMax |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| FP32 RNE (IEEE 754) | `0` | 5 cycles | 1 | 1382 (1207) | 442 | 2 | 276.9 MHz |
+| FP32 RNE (DAZ/FTZ) | `1` | 5 cycles | 1 | 1048 (924) | 345 | 2 | 360.3 MHz |
+
+### ASIC
+Post-synthesis estimates from Synopsys Design Compiler (`O-2018.06-SP1`, `compile_ultra`) targeting the TSMC 16FFC standard cell library (`tcbn16ffcllbwp16p90`, `TT`, `0.8 V`, `85 °C`, CCS, `ZeroWireload`) constrained at `2.0 GHz` (`0.500 ns` period, `50 ps` setup uncertainty, `15%` I/O delay, [`eval_timing_constraint_16nm.sdc`](proj/constraints/asic_eval/tcbn16/eval_timing_constraint_16nm.sdc)), with `EXPONENT_WIDTH = 8`, `MANTISSA_WIDTH = 23`, `FP_ROUND_MODE = 0` (RNE), and `EN_LAST_CTRL_PIPE = 0`:
+
+| Configuration | `EN_DAZ_FTZ_MODE` | Latency | II | Cell Area (μm²) | Gate Equiv. (kGE) | FFs | Est. Power (mW) | Est. fMax |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| FP32 RNE (IEEE 754) | `0` | 5 cycles | 1 | 3158.7 | 15.23 | 420 | 7.11 | 1.78 GHz |
+| FP32 RNE (DAZ/FTZ) | `1` | 5 cycles | 1 | 2875.9 | 13.87 | 419 | 6.78 | 1.78 GHz |
+
+- Gate equivalents (kGE) are normalized to `ND2D1BWP16P90` (`0.20736 μm²`). Power is estimated at `2.0 GHz` with default switching activity.
+- `Est. fMax` includes `50 ps` setup clock uncertainty (`~1.95 GHz` excluding uncertainty) and is bounded in both modes by the single-cycle 24×24 mantissa multiplier (`hsf3_cmul` in the MALU stage). Enabling DAZ/FTZ reduces non-multiplier combinational area by ~21% and relaxes the `RENORM`/`RND_PACK` critical paths by ~18–24 ps.
 
 ## Getting Started
 
@@ -83,6 +65,7 @@ pip install -e .
 External EDA tools expected on `PATH`:
 - **Simulation**: `verilator` (default, `>= 5.x`), `xrun` (Cadence Xcelium), `vcs` (Synopsys VCS)
 - **Static Lint**: `slang`, `verilator`, `verible-verilog-lint` (missing linters are automatically skipped)
+- **Synthesis (optional)**: `synplify_premier_dp` (FPGA), `dc_shell-t` (ASIC, Synopsys Design Compiler)
 
 ### RTL Infrastructure Dependencies
 This IP core depends on the [Hasunosora HDL Infrastructure Library](https://github.com/hasu-ic-club/hasunosora-hdl-infra).
@@ -112,6 +95,7 @@ uv run pytest -m sim -k "fp32_rne"
 uv run pytest -m sim -k "fp8"
 uv run pytest -m sim -k "rtn"
 uv run pytest -m sim -k "last_ctrl_pipe"
+uv run pytest -m sim -k "daz_ftz"
 
 # Switch simulator backend to Cadence Xcelium or Synopsys VCS
 uv run pytest -m sim --tool=xcelium -k "fp32_rne"
@@ -153,7 +137,7 @@ uv run pytest -m sim -k "fp32_rne" --tool=vcs --wave-format=vpd
 
 ### Standalone Execution via FuseSoC
 
-You can also invoke the `lint` or `sim` targets directly through FuseSoC for arbitrary parameter combinations:
+You can also invoke the `lint`, `sim`, `synth`, or `synth_dc` targets directly through FuseSoC for arbitrary parameter combinations:
 
 ```bash
 # Static Verilator lint
@@ -162,10 +146,18 @@ uv run fusesoc --config=fusesoc.conf run --target=lint hasunosora:arith:fpfma_pi
 # Standalone Cocotb simulation with Verilator
 PYTHONPATH=proj/tb:test \
   uv run fusesoc --config=fusesoc.conf run --target=sim hasunosora:arith:fpfma_pipe \
-  --tool=verilator --EXPONENT_WIDTH=8 --MANTISSA_WIDTH=23 --FP_ROUND_MODE=0 --EN_LAST_CTRL_PIPE=0
+  --tool=verilator --EXPONENT_WIDTH=8 --MANTISSA_WIDTH=23 --FP_ROUND_MODE=0 --EN_LAST_CTRL_PIPE=0 --EN_DAZ_FTZ_MODE=0
+
+# ASIC synthesis with Synopsys Design Compiler (provide your own .db standard cell library)
+uv run fusesoc --config=fusesoc.conf run --target=synth_dc \
+  --build-root=build/dc_fp32_rne hasunosora:arith:fpfma_pipe \
+  --EXPONENT_WIDTH=8 --MANTISSA_WIDTH=23 --FP_ROUND_MODE=0 --EN_LAST_CTRL_PIPE=0 --EN_DAZ_FTZ_MODE=0 \
+  --target_library=/path/to/stdcell.db
 ```
 
-#### Core Parameters (`sim` Target)
+For `synth_dc`, [`proj/scripts/dc/synth.tcl`](proj/scripts/dc/synth.tcl) also recognizes optional environment variables: `DC_TARGET_LIB` (fallback if `--target_library` is omitted), `DC_LINK_LIBS`, `DC_CLK_PERIOD` (clock period in ns), `DC_SDC_FILE` (custom SDC path), and `DC_MAX_CORES` (default `8`). Reports, gate-level netlist, and `.ddc` are generated under `<build-root>/hasunosora_arith_fpfma_pipe_*/synth_dc-design_compiler/reports/`.
+
+#### Core Parameters (`sim` / `synth` / `synth_dc` Targets)
 
 | Parameter | Default | Description |
 | --- | --- | --- |
@@ -173,12 +165,14 @@ PYTHONPATH=proj/tb:test \
 | `MANTISSA_WIDTH` | `23` | Mantissa bit width (1–128) |
 | `FP_ROUND_MODE` | `0` | `0`: RNE (ties to even), `1`: RTZ, `2`: RTP (+inf), `3`: RTN (-inf) |
 | `EN_LAST_CTRL_PIPE` | `0` | `0`: disabled, `1`: enable control-signal registers in the final pipeline stage |
+| `EN_DAZ_FTZ_MODE` | `0` | `0`: full IEEE 754 subnormal support, `1`: enable DAZ/FTZ mode |
 
 ## Testing
 
-The regression manifest [`proj/tb/cases.yaml`](proj/tb/cases.yaml) covers **37 configurations**:
+The regression manifest [`proj/tb/cases.yaml`](proj/tb/cases.yaml) covers **48 configurations**:
 - **9 formats × 4 rounding modes**: FP64 (`11:52`), FP32 (`8:23`), FP16 (`5:10`), BF16 (`8:7`), FP8 E4M3 (`4:3`), FP8 E5M2 (`5:2`), FP4 E2M1 (`2:1`), `E=1` edge (`1:3`), and `M=1` edge (`3:1`)
 - **Last-stage control pipe**: `fp32_rne_last_ctrl_pipe` (`EXPONENT_WIDTH=8`, `MANTISSA_WIDTH=23`, `FP_ROUND_MODE=0`, `EN_LAST_CTRL_PIPE=1`)
+- **DAZ/FTZ mode**: 11 cases (`EN_DAZ_FTZ_MODE=1`) covering FP32 (`8:23`) and FP4 E2M1 (`2:1`) across all 4 rounding modes, plus BF16 (`8:7`), `E=5, M=6`, and `E=1, M=3` edge cases
 
 Each configuration runs the same 5 Cocotb tests in [`proj/tb/cocotb_hsf3_fpfma_pipe.py`](proj/tb/cocotb_hsf3_fpfma_pipe.py) against the arbitrary-precision Python reference model [`proj/tb/floating_point.py`](proj/tb/floating_point.py):
 

@@ -12,8 +12,8 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 0.2
-// VERSION DESCRIPTION: Coarse-fine refine shifter version
+// RELEASE VERSION: 0.3
+// VERSION DESCRIPTION: Support FTZ mode
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
@@ -21,7 +21,7 @@
 // 0.2        O. Tsusaki    2026/11/24    Add fine renormalization module to this stage.
 //                                        This module receives the coarse shift amounts
 //                                        from renorm stage and calculate the final result.
-//
+// 0.3        O. Tsusaki    2026/12/13    Add support to FTZ mode
 //-------------------------------------------------------------------------
 // PURPOSE: Rounding and repack unit (stage) for pipelined FMA
 //
@@ -32,6 +32,8 @@
 // MANTISSA_WIDTH  1-128           Mantissa bit width      23
 // FP_ROUND_MODE   fp_round_mode_s Floating point rounding FP_ROUND_MODE_TIES_TO_EVEN
 //                                 mode
+// EN_FTZ_MODE     BOOL_FALSE/     Enable FTZ mode         BOOL_FALSE
+//                 BOOL_TRUE
 //-FHDR--------------------------------------------------------------------
 
 `include "hs_ifr_global.svh"
@@ -46,9 +48,11 @@
 // Rounding and repack unit (stage) for pipelined FMA
 module hsf3_rnd_pack
 import hsf3_typedef_pkg::*;
+import hs_ifr_misc_typedefs_pkg::*;
 #(
     parameter int             EXPONENT_WIDTH = 8,
     parameter int             MANTISSA_WIDTH = 23,
+    parameter bool_e          EN_FTZ_MODE    = BOOL_FALSE,
     parameter fp_round_mode_e FP_ROUND_MODE  = FP_ROUND_MODE_TIES_TO_EVEN,
     `LP_MODULE int OP_WIDTH        = 1 + EXPONENT_WIDTH + MANTISSA_WIDTH,
     `LP_MODULE int LZC_WIDTH       = $clog2(MANTISSA_WIDTH + 1 + 1),
@@ -94,6 +98,7 @@ srexp_t                rnd_renorm_exp;
 fp_ext_mant_t          rnd_renorm_mant;
 logic                  hidden_bit;
 logic                  finite_overflow;
+logic                  finite_underflow;                                 // Only for FTZ
 logic                  ovfl_to_inf;
 
 // Output result
@@ -147,6 +152,16 @@ assign ovfl_to_inf     = (FP_ROUND_MODE == FP_ROUND_MODE_TIES_TO_EVEN) ||
     ((FP_ROUND_MODE == FP_ROUND_MODE_TOWARD_POSITIVE) && !flags_in.result_sign) ||
     ((FP_ROUND_MODE == FP_ROUND_MODE_TOWARD_NEGATIVE) && flags_in.result_sign);
 
+// FTZ mode: any non-zero result with exp_norm < 1 flushes to signed zero
+`GENERATE_START
+if (EN_FTZ_MODE == BOOL_FALSE) begin : g_prec_no_udfl
+    assign finite_underflow = '0;
+end : g_prec_no_udfl
+else begin : g_ftz_udfl
+    assign finite_underflow = (exp_rnd_in < srexp_t'(1));
+end : g_ftz_udfl
+`GENERATE_END
+
 // Output selection
 always_comb begin : out_mux
     if (flags_in.result_pass) begin
@@ -159,6 +174,11 @@ always_comb begin : out_mux
         fp_out.exp      = '0;
         fp_out.mantissa = '0;
     end
+    else if (finite_underflow) begin    // Only for FTZ, flush to zero
+        fp_out.sign     = flags_in.result_sign;
+        fp_out.exp      = '0;
+        fp_out.mantissa = '0;
+    end
     else if (finite_overflow) begin
         fp_out.sign     = flags_in.result_sign;
         fp_out.exp      = ovfl_to_inf ? INF_EXPONENT : MAX_FINITE_EXPONENT;
@@ -166,7 +186,8 @@ always_comb begin : out_mux
     end
     else begin
         fp_out.sign     = flags_in.result_sign;
-        fp_out.exp      = hidden_bit ? rnd_renorm_exp[EXPONENT_WIDTH - 1:0] : '0;
+        fp_out.exp      = (EN_FTZ_MODE == BOOL_TRUE || hidden_bit) ?
+            rnd_renorm_exp[EXPONENT_WIDTH - 1:0] : '0;
         fp_out.mantissa = rnd_renorm_mant[MANTISSA_WIDTH - 1:0];
     end
 end : out_mux
@@ -177,7 +198,8 @@ assign result_out      = fp_out;
 always_comb begin : e_flag_out
     exception_out.is_nan = flags_in.result_pass && flags_in.pass_nan;
     exception_out.is_inf = (flags_in.result_pass && flags_in.pass_inf) ||
-        (!flags_in.result_pass && !flags_in.exact_zero && finite_overflow && ovfl_to_inf);
+        (!flags_in.result_pass && !flags_in.exact_zero && !finite_underflow &&
+            finite_overflow && ovfl_to_inf);
 end : e_flag_out
 
 endmodule : hsf3_rnd_pack

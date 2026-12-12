@@ -447,16 +447,18 @@ class FloatingPoint:
 
     @staticmethod
     def fma(a, b, c, 
-            rounding_mode: FloatingPointRoundingMode = FloatingPointRoundingMode.NEAREST_EVEN):
+            rounding_mode: FloatingPointRoundingMode = FloatingPointRoundingMode.NEAREST_EVEN,
+            en_daz_ftz: bool = False):
         assert a.M == b.M == c.M and a.E == b.E == c.E, "Floating point formats must match for FMA."
         result = FloatingPoint.fma_bits(
-            a.M, a.E, a.get_binary(), b.get_binary(), c.get_binary(), rounding_mode
+            a.M, a.E, a.get_binary(), b.get_binary(), c.get_binary(), rounding_mode, en_daz_ftz
         )
         return FloatingPoint(a.M, a.E, result)
 
     @staticmethod
     def fma_bits(M, E, a, b, c,
-                 rounding_mode: FloatingPointRoundingMode = FloatingPointRoundingMode.NEAREST_EVEN):
+                 rounding_mode: FloatingPointRoundingMode = FloatingPointRoundingMode.NEAREST_EVEN,
+                 en_daz_ftz: bool = False):
         """Compute a * b + c with one rounding, also for packed formats wider than 64 bits."""
         sign_shift = E + M
         sign_bit = 1 << sign_shift
@@ -465,6 +467,9 @@ class FloatingPoint:
         infinity = exp_max << M
         toward_negative = rounding_mode == FloatingPointRoundingMode.TOWARD_NEGATIVE
         a_mag, b_mag, c_mag = (operand & (sign_bit - 1) for operand in (a, b, c))
+        if en_daz_ftz:
+            # DAZ: flush subnormal input magnitudes to zero while preserving sign bits.
+            a_mag, b_mag, c_mag = (0 if mag < hidden else mag for mag in (a_mag, b_mag, c_mag))
         prod_sign = ((a ^ b) >> sign_shift) & 1
         c_sign = (c >> sign_shift) & 1
         prod_zero = a_mag == 0 or b_mag == 0
@@ -511,8 +516,13 @@ class FloatingPoint:
         if total == 0:
             return sign_bit if toward_negative else 0
 
+        # Pre-rounding FTZ flushes any non-zero result with normalized exponent < 1 to signed zero.
+        raw_exp = base_exp + total.bit_length() - 1 - hidden_index
+        if en_daz_ftz and raw_exp < 1:
+            return sign << sign_shift
+
         # Use exponent 1 for subnormal scaling and round the fused sum once.
-        result_exp = max(1, base_exp + total.bit_length() - 1 - hidden_index)
+        result_exp = max(1, raw_exp)
         shift_to_grs = result_exp - base_exp + hidden_index - M - 3
         if shift_to_grs > 0:
             total = FloatingPointGRS.rshift_jam(total, shift_to_grs)

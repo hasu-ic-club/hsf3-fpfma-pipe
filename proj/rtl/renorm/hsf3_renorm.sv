@@ -12,8 +12,8 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 0.4
-// VERSION DESCRIPTION: Area-optimization
+// RELEASE VERSION: 0.5
+// VERSION DESCRIPTION: Support FTZ mode
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
@@ -27,6 +27,7 @@
 //                                          to reduce the area
 //                                        - Use lead valid flag (from coarse shifter)
 //                                          to determine exact zero flag
+// 0.5        O. Tsusaki    2026/12/13    Add support to FTZ mode
 //-------------------------------------------------------------------------
 // PURPOSE: Result renormalization unit (stage) for pipelined FMA
 //
@@ -35,6 +36,8 @@
 // PARAMETER NAME  RANGE           DESCRIPTION             DEFAULT VALUE
 // EXPONENT_WIDTH  1-32            Exponent bit width      8
 // MANTISSA_WIDTH  1-128           Mantissa bit width      23
+// EN_FTZ_MODE     BOOL_FALSE/     Enable FTZ mode         BOOL_FALSE
+//                 BOOL_TRUE
 //-FHDR--------------------------------------------------------------------
 
 `include "hs_ifr_global.svh"
@@ -48,9 +51,11 @@
 // Result renormalization unit (stage) for pipelined FMA
 module hsf3_renorm
 import hsf3_typedef_pkg::*;
+import hs_ifr_misc_typedefs_pkg::*;
 #(
     parameter int             EXPONENT_WIDTH = 8,
     parameter int             MANTISSA_WIDTH = 23,
+    parameter bool_e          EN_FTZ_MODE    = BOOL_FALSE,
     `LP_MODULE int LZC_WIDTH       = $clog2(MANTISSA_WIDTH + 1 + 1),
     `LP_MODULE int REXP_WIDTH      = hs_math_basic_pkg::max(EXPONENT_WIDTH, LZC_WIDTH) + 1,
     `LP_MODULE int REXP_SUM_WIDTH  = REXP_WIDTH + 2,
@@ -106,28 +111,38 @@ logic                 coarse_sticky;                                // Coarse st
 // Compute the exponent limit independently of the leading group.
 assign exp_base_calc         = renorm_calc_t'(exp_base_in);
 
-// Lower-bound bit index of coarse window
-// Note: If we want to put bit h to MSB of mantissa (normalized),
-//       the exponent should be exp_base + h - FULL_PROD_WIDTH.
-//       And the IEEE754 requires exponent >= 1, so that
-//           h >= FULL_PROD_WIDTH + 1 - exp_base
-//       so, this is the lower-bound of h
-assign limit_hi              = renorm_calc_t'(SUM_MSB_IDX + 1) - exp_base_calc;
-
 // Normalize the exponent
 assign exp_norm              = exp_base_calc + renorm_calc_t'(lead_hi) - renorm_calc_t'(SUM_MSB_IDX);
 
-// Limit the exponent to 1 to process de-normalized number at next stage
-assign exp_rnd_calc          = (exp_norm < renorm_calc_t'(1)) ?
-    prod_rexp_t'(1) :
-    prod_rexp_t'(exp_norm[REXP_SUM_WIDTH - 1:0]);
+`GENERATE_START
+if (EN_FTZ_MODE == BOOL_FALSE) begin : g_prec_renorm_ctrl
+    // Lower-bound bit index of coarse window
+    // Note: If we want to put bit h to MSB of mantissa (normalized),
+    //       the exponent should be exp_base + h - FULL_PROD_WIDTH.
+    //       And the IEEE754 requires exponent >= 1, so that
+    //           h >= FULL_PROD_WIDTH + 1 - exp_base
+    //       so, this is the lower-bound of h
+    assign limit_hi              = renorm_calc_t'(SUM_MSB_IDX + 1) - exp_base_calc;
+
+    // Limit the exponent to 1 to process de-normalized number at next stage
+    assign exp_rnd_calc          = (exp_norm < renorm_calc_t'(1)) ?
+        prod_rexp_t'(1) :
+        prod_rexp_t'(exp_norm[REXP_SUM_WIDTH - 1:0]);
+end : g_prec_renorm_ctrl
+else begin : g_ftz_renorm_ctrl
+    assign limit_hi              = '0;
+    assign exp_rnd_calc          = prod_rexp_t'(exp_norm[REXP_SUM_WIDTH - 1:0]);
+end : g_ftz_renorm_ctrl
+`GENERATE_END
+`GENERATE_END
 
 // Coarse window selection (mutliple-bit group) and
 // do fine renormalization in the next stage.
 hsf3_renorm_coarse_sft #(
     .MANTISSA_WIDTH (MANTISSA_WIDTH   ),
     .WINDOW_HI_WIDTH(RENORM_CALC_WIDTH),
-    .SUM_WIDTH      (SUM_WIDTH        )
+    .SUM_WIDTH      (SUM_WIDTH        ),
+    .EN_FTZ_MODE    (EN_FTZ_MODE      )
 )
 renorm_coarse_sft_inst
 (

@@ -42,6 +42,7 @@ class Format:
     mant_bits: int
     mode: Rounding
     en_last_ctrl_pipe: bool
+    en_daz_ftz_mode: bool
     latency: int
 
     @property
@@ -92,6 +93,7 @@ async def _read_format(duv) -> Format:
         mant_bits=read_uint(duv.tb_mantissa_width),
         mode=Rounding(read_uint(duv.tb_fp_round_mode)),
         en_last_ctrl_pipe=bool(read_uint(duv.tb_en_last_ctrl_pipe)),
+        en_daz_ftz_mode=bool(read_uint(duv.tb_en_daz_ftz_mode)),
         latency=read_uint(duv.tb_pipeline_latency),
     )
 
@@ -114,7 +116,7 @@ async def _make_testbench(
     cfg = get_sim_config()
     context = (
         f"E={fmt.exp_bits} M={fmt.mant_bits} mode={fmt.mode.name} "
-        f"ctrl_pipe={int(fmt.en_last_ctrl_pipe)} seed={cfg.seed}"
+        f"ctrl_pipe={int(fmt.en_last_ctrl_pipe)} daz_ftz={int(fmt.en_daz_ftz_mode)} seed={cfg.seed}"
     )
     cocotb.log.info("Test %s: %s", tag, context)
 
@@ -124,7 +126,7 @@ async def _make_testbench(
         mantissa_width=fmt.mant_bits,
         pipeline_latency=fmt.latency,
         predictor=lambda a, b, c: FloatingPoint.fma_bits(
-            fmt.mant_bits, fmt.exp_bits, a, b, c, fmt.mode
+            fmt.mant_bits, fmt.exp_bits, a, b, c, fmt.mode, fmt.en_daz_ftz_mode
         ),
         source_rng=cfg.make_rng(f"{tag}.source"),
         sink_rng=cfg.make_rng(f"{tag}.sink"),
