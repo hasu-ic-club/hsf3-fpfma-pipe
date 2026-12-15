@@ -148,3 +148,27 @@ cases:
   params: { EXPONENT_WIDTH: 1, MANTISSA_WIDTH: 3, FP_ROUND_MODE: 0, EN_DAZ_FTZ_MODE: 1 }
 - id: e5m6_rne_daz_ftz_pad_high0
   params: { EXPONENT_WIDTH: 5, MANTISSA_WIDTH: 6, FP_ROUND_MODE: 0, EN_DAZ_FTZ_MODE: 1 }
+
+# Variable pipeline latency (6..10) and manual slice coverage
+- id: fp32_rne_lat6
+  params: { EXPONENT_WIDTH: 8, MANTISSA_WIDTH: 23, FP_ROUND_MODE: 0, LATENCY: 6 }
+- id: fp32_rne_lat7
+  params: { EXPONENT_WIDTH: 8, MANTISSA_WIDTH: 23, FP_ROUND_MODE: 0, LATENCY: 7 }
+- id: fp32_rne_lat8
+  params: { EXPONENT_WIDTH: 8, MANTISSA_WIDTH: 23, FP_ROUND_MODE: 0, LATENCY: 8 }
+- id: fp32_rne_lat9
+  params: { EXPONENT_WIDTH: 8, MANTISSA_WIDTH: 23, FP_ROUND_MODE: 0, LATENCY: 9 }
+- id: fp32_rne_lat10
+  params: { EXPONENT_WIDTH: 8, MANTISSA_WIDTH: 23, FP_ROUND_MODE: 0, LATENCY: 10 }
+- id: fp32_rne_lat10_last_ctrl_pipe
+  params: { EXPONENT_WIDTH: 8, MANTISSA_WIDTH: 23, FP_ROUND_MODE: 0, EN_LAST_CTRL_PIPE: 1, LATENCY: 10 }
+- id: fp32_rne_lat10_daz_ftz
+  params: { EXPONENT_WIDTH: 8, MANTISSA_WIDTH: 23, FP_ROUND_MODE: 0, EN_DAZ_FTZ_MODE: 1, LATENCY: 10 }
+- id: fp4_e2m1_rne_lat10
+  params: { EXPONENT_WIDTH: 2, MANTISSA_WIDTH: 1, FP_ROUND_MODE: 0, LATENCY: 10 }
+- id: fp32_rne_lat6_slice_preproc
+  params: { EXPONENT_WIDTH: 8, MANTISSA_WIDTH: 23, FP_ROUND_MODE: 0, LATENCY: 6, MANUAL_SLICE: 1 } # Slice: 00001 (Preproc)
+- id: fp32_rne_lat6_slice_rndpack
+  params: { EXPONENT_WIDTH: 8, MANTISSA_WIDTH: 23, FP_ROUND_MODE: 0, LATENCY: 6, MANUAL_SLICE: 16 } # Slice: 10000 (Rndpack)
+- id: fp32_rne_lat7_slice_preproc_aalu
+  params: { EXPONENT_WIDTH: 8, MANTISSA_WIDTH: 23, FP_ROUND_MODE: 0, LATENCY: 7, MANUAL_SLICE: 5 } # Slice: 00101 (Preproc+AALU)

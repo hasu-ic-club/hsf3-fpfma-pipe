@@ -44,6 +44,7 @@ class Format:
     en_last_ctrl_pipe: bool
     en_daz_ftz_mode: bool
     latency: int
+    manual_slice: int
 
     @property
     def width(self) -> int:
@@ -95,10 +96,12 @@ async def _read_format(duv) -> Format:
         en_last_ctrl_pipe=bool(read_uint(duv.tb_en_last_ctrl_pipe)),
         en_daz_ftz_mode=bool(read_uint(duv.tb_en_daz_ftz_mode)),
         latency=read_uint(duv.tb_pipeline_latency),
+        manual_slice=read_uint(duv.tb_manual_slice),
     )
 
     assert 1 <= fmt.exp_bits <= 32 and 1 <= fmt.mant_bits <= 128, f"Unsupported RTL format {fmt}"
-    assert fmt.latency > 0, f"Invalid pipeline latency {fmt.latency}"
+    assert 5 <= fmt.latency <= 10, f"Invalid pipeline latency {fmt.latency}"
+    assert 0 <= fmt.manual_slice <= 0x1F, f"Invalid manual slice mask {fmt.manual_slice:#x}"
     for port in (duv.op_a_in, duv.op_b_in, duv.op_c_in, duv.result_out):
         assert len(port) == fmt.width, f"Port width {len(port)} disagrees with {fmt}"
 
@@ -116,7 +119,8 @@ async def _make_testbench(
     cfg = get_sim_config()
     context = (
         f"E={fmt.exp_bits} M={fmt.mant_bits} mode={fmt.mode.name} "
-        f"ctrl_pipe={int(fmt.en_last_ctrl_pipe)} daz_ftz={int(fmt.en_daz_ftz_mode)} seed={cfg.seed}"
+        f"ctrl_pipe={int(fmt.en_last_ctrl_pipe)} daz_ftz={int(fmt.en_daz_ftz_mode)} "
+        f"lat={fmt.latency} slice={fmt.manual_slice:#07b} seed={cfg.seed}"
     )
     cocotb.log.info("Test %s: %s", tag, context)
 
@@ -295,6 +299,10 @@ async def flow_control(duv) -> None:
         FmaInput(fmt.min_normal, fmt.min_normal, 1),
         FmaInput(fmt.inf - 1, 1, fmt.sign_bit | 1),
     ]
+    needed_stall_vectors = max(0, fmt.capacity + 2 - len(stall_vectors))
+    if needed_stall_vectors:
+        stall_rng = cfg.make_rng("fpfma.flow_control.stall")
+        stall_vectors.extend(_random_finite_vectors(fmt, stall_rng, needed_stall_vectors))
     assert len(stall_vectors) > fmt.capacity, (
         f"Need > {fmt.capacity} stall_vectors to trigger backpressure"
     )

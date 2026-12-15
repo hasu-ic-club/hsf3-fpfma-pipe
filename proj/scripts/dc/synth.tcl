@@ -60,6 +60,22 @@ set verilogout_no_tri         true
 set verilogout_show_unconnected_pins true
 set_app_var compile_ultra_ungroup_dw false
 
+# Optional retiming mode (cmul: retime cmul input slice only [default]; full: retime all datapath; off: disabled)
+if {[info exists ::env(DC_RETIME_MODE)] && $::env(DC_RETIME_MODE) ne ""} {
+    set dc_retime_mode [string tolower $::env(DC_RETIME_MODE)]
+} else {
+    set dc_retime_mode "cmul"
+}
+
+# Optional clock gating for global pipe_en DFFs (0: off [default], 1: enable -gate_clock)
+if {[info exists ::env(DC_GATE_CLOCK)] && $::env(DC_GATE_CLOCK) ne ""} {
+    set dc_gate_clock $::env(DC_GATE_CLOCK)
+} else {
+    set dc_gate_clock 0
+}
+puts "INFO: DC_RETIME_MODE    = $dc_retime_mode"
+puts "INFO: DC_GATE_CLOCK     = $dc_gate_clock"
+
 # -------------------------------------------------------------------------
 # 2. Extract vlogparam overrides from FuseSoC *.eda.yml
 # -------------------------------------------------------------------------
@@ -171,9 +187,64 @@ check_design > ${REPORT_DIR}/check_design_pre.rpt
 check_timing > ${REPORT_DIR}/check_timing_pre.rpt
 
 # -------------------------------------------------------------------------
-# 5. Synthesis (compile_ultra)
+# 5. Synthesis (compile_ultra + optional retiming / clock gating)
 # -------------------------------------------------------------------------
-compile_ultra
+# Detect active intra-stage slices before compile (retiming may rename cells)
+set has_preproc_slice  [expr {[sizeof_collection [get_cells -quiet -hier *preproc_s1_s2_pipe_inst*]] > 0}]
+set has_malu_slice     [expr {[sizeof_collection [get_cells -quiet -hier *malu_s1_s2_pipe_inst*]] > 0}]
+set has_aalu_slice     [expr {[sizeof_collection [get_cells -quiet -hier *aalu_s1_s2_pipe_inst*]] > 0}]
+set has_renorm_slice   [expr {[sizeof_collection [get_cells -quiet -hier *renorm_s1_s2_pipe_inst*]] > 0}]
+set has_rnd_pack_slice [expr {[sizeof_collection [get_cells -quiet -hier *rnd_pack_s1_s2_pipe_inst*]] > 0}]
+puts "INFO: Active slices: preproc=$has_preproc_slice malu=$has_malu_slice aalu=$has_aalu_slice renorm=$has_renorm_slice rnd_pack=$has_rnd_pack_slice"
+
+set enable_retime 0
+set all_regs [all_registers]
+if {$dc_retime_mode eq "cmul" && $has_malu_slice} {
+    set enable_retime 1
+    # Allow retiming registers that are endpoints of SDC path groups / reset false paths (RTDC-34)
+    set_app_var compile_retime_exception_registers true
+    # Allow DW multiplier ungrouping so DC can push mant_a/mant_b registers into cmul
+    set_app_var compile_ultra_ungroup_dw true
+    set malu_hier_cells [get_cells -quiet -hier {*malu_inst* *cmul_inst* *malu_s1_s2_pipe_inst*}]
+    if {[sizeof_collection $malu_hier_cells] > 0} {
+        set_ungroup $malu_hier_cells true
+    }
+
+    # Lock all leaf registers except cmul's input pipeline slice (mant_a / mant_b)
+    set_dont_retime $all_regs true
+    set malu_cmul_regs [filter_collection $all_regs "full_name =~ *malu_s1_s2_pipe_inst*mant_a* || full_name =~ *malu_s1_s2_pipe_inst*mant_b*"]
+    if {[sizeof_collection $malu_cmul_regs] == 0} {
+        # Fallback if packed struct fields were flattened to numeric bit indices
+        set malu_cmul_regs [filter_collection $all_regs "full_name =~ *malu_s1_s2_pipe_inst*"]
+    }
+    puts "INFO: Enabling local cmul retiming on [sizeof_collection $malu_cmul_regs] register(s)"
+    if {[sizeof_collection $malu_cmul_regs] > 0} {
+        set_dont_retime $malu_cmul_regs false
+    }
+} elseif {$dc_retime_mode eq "full"} {
+    set enable_retime 1
+    set_app_var compile_retime_exception_registers true
+    set_app_var compile_ultra_ungroup_dw true
+
+    # Keep valid shift-register chain and final skid buffer fixed; retime datapath freely
+    set ctrl_fixed_regs [filter_collection $all_regs "full_name =~ *in_valid_sfr_inst* || full_name =~ *rnd_pack_out_pipe_inst*"]
+    if {[sizeof_collection $ctrl_fixed_regs] > 0} {
+        set_dont_retime $ctrl_fixed_regs true
+    }
+    puts "INFO: Enabling full datapath retiming (locked [sizeof_collection $ctrl_fixed_regs] control/output register(s))"
+} elseif {$dc_retime_mode ne "off" && $dc_retime_mode ne "cmul"} {
+    puts "WARNING: Unknown DC_RETIME_MODE '$dc_retime_mode', running without retiming."
+}
+
+set compile_cmd [list compile_ultra]
+if {$enable_retime} {
+    lappend compile_cmd -retime
+}
+if {$dc_gate_clock == 1} {
+    lappend compile_cmd -gate_clock
+}
+puts "INFO: Running: $compile_cmd"
+eval $compile_cmd
 
 # -------------------------------------------------------------------------
 # 6. Post-synthesis Checks, Reports & Outputs
@@ -188,20 +259,93 @@ report_timing -path full -delay max -nworst 1 -max_paths 20 -significant_digits 
 report_timing -path full -delay max -group REG2REG -nworst 1 -max_paths 15 -significant_digits 4 -nets -input_pins                 > ${REPORT_DIR}/timing_reg2reg.rpt
 report_timing -path full -delay min -nworst 1 -max_paths 10 -significant_digits 4                                                   > ${REPORT_DIR}/timing_min.rpt
 
-# Per-pipeline-stage timing breakdown (for diagnosing stage imbalance)
+# Per-pipeline-stage timing breakdown (adapts dynamically to 5..10 stages)
 redirect ${REPORT_DIR}/timing_stages.rpt {
-    puts "=== Stage 1: Input -> preproc_malu_pipe_inst (PREPROC) ==="
-    report_timing -delay max -to [get_pins -quiet -hier *preproc_malu_pipe_inst*/D] -max_paths 3 -significant_digits 4
-    puts "=== Stage 2: preproc_malu_pipe_inst -> malu_aalu_pipe_inst (MALU) ==="
-    report_timing -delay max -from [get_pins -quiet -hier *preproc_malu_pipe_inst*/CP] -to [get_pins -quiet -hier *malu_aalu_pipe_inst*/D] -max_paths 3 -significant_digits 4
-    puts "=== Stage 3: malu_aalu_pipe_inst -> aalu_renorm_pipe_inst (AALU) ==="
-    report_timing -delay max -from [get_pins -quiet -hier *malu_aalu_pipe_inst*/CP] -to [get_pins -quiet -hier *aalu_renorm_pipe_inst*/D] -max_paths 3 -significant_digits 4
-    puts "=== Stage 4: aalu_renorm_pipe_inst -> renorm_rnd_pack_pipe_inst (RENORM) ==="
-    report_timing -delay max -from [get_pins -quiet -hier *aalu_renorm_pipe_inst*/CP] -to [get_pins -quiet -hier *renorm_rnd_pack_pipe_inst*/D] -max_paths 3 -significant_digits 4
-    puts "=== Stage 5: renorm_rnd_pack_pipe_inst -> rnd_pack_out_pipe_inst (RND_PACK) ==="
-    report_timing -delay max -from [get_pins -quiet -hier *renorm_rnd_pack_pipe_inst*/CP] -to [get_pins -quiet -hier *rnd_pack_out_pipe_inst*/D] -max_paths 3 -significant_digits 4
+    puts "INFO: DC_RETIME_MODE=$dc_retime_mode, active slices: preproc=$has_preproc_slice malu=$has_malu_slice aalu=$has_aalu_slice renorm=$has_renorm_slice rnd_pack=$has_rnd_pack_slice"
+
+    # Stage 1: PREPROC
+    set p_s1_d  [get_pins -quiet -hier *preproc_s1_s2_pipe_inst*/D]
+    set p_s1_cp [get_pins -quiet -hier *preproc_s1_s2_pipe_inst*/CP]
+    set p_out_d [get_pins -quiet -hier *preproc_malu_pipe_inst*/D]
+    set p_out_cp [get_pins -quiet -hier *preproc_malu_pipe_inst*/CP]
+    if {$has_preproc_slice && [sizeof_collection $p_s1_d] > 0} {
+        puts "=== Stage 1a: Input -> preproc_s1_s2_pipe_inst (PREPROC S1) ==="
+        report_timing -delay max -to $p_s1_d -max_paths 3 -significant_digits 4
+        puts "=== Stage 1b: preproc_s1_s2_pipe_inst -> preproc_malu_pipe_inst (PREPROC S2) ==="
+        report_timing -delay max -from $p_s1_cp -to $p_out_d -max_paths 3 -significant_digits 4
+    } else {
+        puts "=== Stage 1: Input -> preproc_malu_pipe_inst (PREPROC) ==="
+        report_timing -delay max -to $p_out_d -max_paths 3 -significant_digits 4
+    }
+
+    # Stage 2: MALU
+    set m_s1_d   [get_pins -quiet -hier *malu_s1_s2_pipe_inst*/D]
+    set m_s1_cp  [get_pins -quiet -hier *malu_s1_s2_pipe_inst*/CP]
+    set m_out_d  [get_pins -quiet -hier *malu_aalu_pipe_inst*/D]
+    set m_out_cp [get_pins -quiet -hier *malu_aalu_pipe_inst*/CP]
+    if {$has_malu_slice} {
+        if {[sizeof_collection $m_s1_d] > 0} {
+            puts "=== Stage 2a (sideband): preproc_malu_pipe_inst -> malu_s1_s2_pipe_inst (MALU S1) ==="
+            report_timing -delay max -from $p_out_cp -to $m_s1_d -max_paths 3 -significant_digits 4
+            puts "=== Stage 2b (sideband): malu_s1_s2_pipe_inst -> malu_aalu_pipe_inst (MALU S2) ==="
+            report_timing -delay max -from $m_s1_cp -to $m_out_d -max_paths 3 -significant_digits 4
+        }
+        puts "=== Stage 2a (all/retimed): preproc_malu_pipe_inst -> * (MALU S1 incl. retimed cmul) ==="
+        report_timing -delay max -from $p_out_cp -max_paths 3 -significant_digits 4
+        puts "=== Stage 2b (all/retimed): * -> malu_aalu_pipe_inst (MALU S2 incl. retimed cmul) ==="
+        report_timing -delay max -to $m_out_d -max_paths 3 -significant_digits 4
+    } else {
+        puts "=== Stage 2: preproc_malu_pipe_inst -> malu_aalu_pipe_inst (MALU) ==="
+        report_timing -delay max -from $p_out_cp -to $m_out_d -max_paths 3 -significant_digits 4
+    }
+
+    # Stage 3: AALU
+    set a_s1_d   [get_pins -quiet -hier *aalu_s1_s2_pipe_inst*/D]
+    set a_s1_cp  [get_pins -quiet -hier *aalu_s1_s2_pipe_inst*/CP]
+    set a_out_d  [get_pins -quiet -hier *aalu_renorm_pipe_inst*/D]
+    set a_out_cp [get_pins -quiet -hier *aalu_renorm_pipe_inst*/CP]
+    if {$has_aalu_slice && [sizeof_collection $a_s1_d] > 0} {
+        puts "=== Stage 3a: malu_aalu_pipe_inst -> aalu_s1_s2_pipe_inst (AALU S1) ==="
+        report_timing -delay max -from $m_out_cp -to $a_s1_d -max_paths 3 -significant_digits 4
+        puts "=== Stage 3b: aalu_s1_s2_pipe_inst -> aalu_renorm_pipe_inst (AALU S2) ==="
+        report_timing -delay max -from $a_s1_cp -to $a_out_d -max_paths 3 -significant_digits 4
+    } else {
+        puts "=== Stage 3: malu_aalu_pipe_inst -> aalu_renorm_pipe_inst (AALU) ==="
+        report_timing -delay max -from $m_out_cp -to $a_out_d -max_paths 3 -significant_digits 4
+    }
+
+    # Stage 4: RENORM
+    set r_s1_d   [get_pins -quiet -hier *renorm_s1_s2_pipe_inst*/D]
+    set r_s1_cp  [get_pins -quiet -hier *renorm_s1_s2_pipe_inst*/CP]
+    set r_out_d  [get_pins -quiet -hier *renorm_rnd_pack_pipe_inst*/D]
+    set r_out_cp [get_pins -quiet -hier *renorm_rnd_pack_pipe_inst*/CP]
+    if {$has_renorm_slice && [sizeof_collection $r_s1_d] > 0} {
+        puts "=== Stage 4a: aalu_renorm_pipe_inst -> renorm_s1_s2_pipe_inst (RENORM S1) ==="
+        report_timing -delay max -from $a_out_cp -to $r_s1_d -max_paths 3 -significant_digits 4
+        puts "=== Stage 4b: renorm_s1_s2_pipe_inst -> renorm_rnd_pack_pipe_inst (RENORM S2) ==="
+        report_timing -delay max -from $r_s1_cp -to $r_out_d -max_paths 3 -significant_digits 4
+    } else {
+        puts "=== Stage 4: aalu_renorm_pipe_inst -> renorm_rnd_pack_pipe_inst (RENORM) ==="
+        report_timing -delay max -from $a_out_cp -to $r_out_d -max_paths 3 -significant_digits 4
+    }
+
+    # Stage 5: RND_PACK
+    set rp_s1_d   [get_pins -quiet -hier *rnd_pack_s1_s2_pipe_inst*/D]
+    set rp_s1_cp  [get_pins -quiet -hier *rnd_pack_s1_s2_pipe_inst*/CP]
+    set rp_out_d  [get_pins -quiet -hier *rnd_pack_out_pipe_inst*/D]
+    set rp_out_cp [get_pins -quiet -hier *rnd_pack_out_pipe_inst*/CP]
+    if {$has_rnd_pack_slice && [sizeof_collection $rp_s1_d] > 0} {
+        puts "=== Stage 5a: renorm_rnd_pack_pipe_inst -> rnd_pack_s1_s2_pipe_inst (RND_PACK S1) ==="
+        report_timing -delay max -from $r_out_cp -to $rp_s1_d -max_paths 3 -significant_digits 4
+        puts "=== Stage 5b: rnd_pack_s1_s2_pipe_inst -> rnd_pack_out_pipe_inst (RND_PACK S2) ==="
+        report_timing -delay max -from $rp_s1_cp -to $rp_out_d -max_paths 3 -significant_digits 4
+    } else {
+        puts "=== Stage 5: renorm_rnd_pack_pipe_inst -> rnd_pack_out_pipe_inst (RND_PACK) ==="
+        report_timing -delay max -from $r_out_cp -to $rp_out_d -max_paths 3 -significant_digits 4
+    }
+
     puts "=== Output: rnd_pack_out_pipe_inst -> Outputs ==="
-    report_timing -delay max -from [get_pins -quiet -hier *rnd_pack_out_pipe_inst*/CP] -max_paths 3 -significant_digits 4
+    report_timing -delay max -from $rp_out_cp -max_paths 3 -significant_digits 4
 }
 
 report_area                                     > ${REPORT_DIR}/area.rpt

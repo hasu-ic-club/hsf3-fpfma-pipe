@@ -12,8 +12,8 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 1.0
-// VERSION DESCRIPTION: New optimized pipeline for PPA
+// RELEASE VERSION: 2.0
+// VERSION DESCRIPTION: Introduce multi-stage AALU architecture
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
@@ -33,11 +33,26 @@
 //                                          Move this logic to renorm stage,
 //                                          using coarse shifter's 'lead_nonzero'
 //                                          flag to export it.
-// 1.0         O. Tsusaki   2026/12/13    New optimized pipeline for PPA
+// 1.0        O. Tsusaki    2026/12/13    New optimized pipeline for PPA
 //                                        - Move-out the align shifter for both
 //                                          operand C and product. New architecture
 //                                          only needs C to align, and it's already
 //                                          aligned in stage II (MALU).
+// 2.0        O. Tsusaki    2026/12/15    Introduce multi-stage AALU architecture.
+//                                        We divided the AALU into 2 stages, S1 and S2.
+//                                        S1 performs the lower-part dual addition/
+//                                         subtraction, negation detection, lower-part
+//                                         mantissa selection (with bypass mux), and
+//                                         result sign resolution.
+//                                        S2 resolves the upper-part increment/decrement
+//                                         from the lower-part carry/sign control and
+//                                         assembles the full mantissa sum output.
+//                                        Internal signals are exported as S1 and S2 interfaces:
+//                                        - For better performance, user can insert
+//                                          a pipeline slice between S1 and S2 interfaces.
+//                                        - For lower DFF usage or shorter latency,
+//                                          user can connect S1 and S2 interfaces
+//                                          name-by-name directly.
 //-------------------------------------------------------------------------
 // PURPOSE: Adder arithmetic logic unit (stage) for pipelined FMA
 //
@@ -71,142 +86,63 @@ import hsf3_typedef_pkg::*;
     `LP_MODULE int ADD_LOW_WIDTH    = FULL_PROD_WIDTH + PROD_GUARD_PAD,
     `LP_MODULE int ADD_HIGH_WIDTH   = MANTISSA_WIDTH + 3,
     `LP_MODULE int ALIGNED_WIDTH    = ADD_LOW_WIDTH + ADD_HIGH_WIDTH,
+    `LP_MODULE int SUM_LOW_WIDTH    = ADD_LOW_WIDTH + 1,
     `LP_MODULE int SUM_WIDTH        = ALIGNED_WIDTH + 1
 )
 (
-    // Raw product, C mantissa and alignment control
+    // Input from MALU
     input  logic                  [FULL_PROD_WIDTH - 1:0]   prod_mant_in,
     input  logic                  [ALIGNED_WIDTH - 1:0]     c_aligned_in,
     input  logic           signed [REXP_SUM_WIDTH - 1:0]    exp_base_in,
     input  malu_flags_s                                     flags_in,
 
-    // Adder result output
+    // S1 output
+    output logic                  [SUM_LOW_WIDTH - 1:0]     s1_mant_sum_low_out,
+    output logic                  [ADD_HIGH_WIDTH - 1:0]    s1_c_eff_high_out,
+    output logic           signed [REXP_SUM_WIDTH - 1:0]    s1_exp_base_out,
+    output aalu_s1_flags_s                                  s1_flags_out,
+
+    // S2 input
+    input  logic                  [SUM_LOW_WIDTH - 1:0]     s2_mant_sum_low_in,
+    input  logic                  [ADD_HIGH_WIDTH - 1:0]    s2_c_eff_high_in,
+    input  logic           signed [REXP_SUM_WIDTH - 1:0]    s2_exp_base_in,
+    input  aalu_s1_flags_s                                  s2_flags_in,
+
+    // Output to Renorm
     output logic                  [SUM_WIDTH - 1:0]         mant_sum_out,
     output logic           signed [REXP_SUM_WIDTH - 1:0]    exp_base_out,
-
     output aalu_flags_s                                     flags_out
 );
 
-// LSB number for adder
-typedef logic [ADD_LOW_WIDTH - 1:0]  mant_add_low_t;
-typedef logic [ADD_HIGH_WIDTH - 1:0] mant_high_t;
-
-typedef logic [SUM_WIDTH - 1:0] mant_sum_t;
-
-// LSB mantissas to add each other
-mant_add_low_t prod_low;
-mant_add_low_t c_eff_low;
-logic          c_has_carry_low;
-mant_add_low_t sum_non_carry_low;
-mant_add_low_t sum_carry_low;
-
-// Mantissa result
-mant_high_t    c_eff_high;
-logic          c_high_non_zero;
-logic          mant_is_neg;
-
-mant_high_t    mant_sum_high;
-mant_add_low_t mant_sum_low;
-mant_sum_t     mant_sum;
-
-
-// Add lower bits of mantissas (from product and aligned C)
-
-`GENERATE_START
-// Padding the product (when M = 1)
-if (PROD_GUARD_PAD > 0) begin : g_prod_guard_pad
-    assign prod_low = {prod_mant_in, {PROD_GUARD_PAD{1'b0}}};
-end : g_prod_guard_pad
-else begin : g_prod_no_pad
-    assign prod_low = prod_mant_in;
-end : g_prod_no_pad
-`GENERATE_END
-
-// Core adder
-// We calculate the prod +/- c (lower bits) plus carry or not
-// simultaneously to reduce the timing path
-assign c_eff_low             = c_aligned_in[ADD_LOW_WIDTH - 1:0];
-assign c_eff_high            = c_aligned_in[ADD_LOW_WIDTH +: ADD_HIGH_WIDTH];
-
-hsf3_cadder #(
-    .DATA_WIDTH(ADD_LOW_WIDTH)
+hsf3_aalu_s1 #(
+    .EXPONENT_WIDTH(EXPONENT_WIDTH),
+    .MANTISSA_WIDTH(MANTISSA_WIDTH)
 )
-cadder_non_carry_inst
+aalu_s1_inst
 (
-    .op_a_in   (c_eff_low        ),
-    .op_b_in   (prod_low         ),
-    .invert_a  (flags_in.add_sub ),
-    .carry_in  (1'b0             ),
-    .result_out(sum_non_carry_low),
-    .carry_out (c_has_carry_low  )
+    .prod_mant_in    (prod_mant_in       ),
+    .c_aligned_in    (c_aligned_in       ),
+    .exp_base_in     (exp_base_in        ),
+    .flags_in        (flags_in           ),
+    .mant_sum_low_out(s1_mant_sum_low_out),
+    .c_eff_high_out  (s1_c_eff_high_out  ),
+    .exp_base_out    (s1_exp_base_out    ),
+    .flags_out       (s1_flags_out       )
 );
 
-// The synthesizer should shared some logic between these
-// two adder
-hsf3_cadder #(
-    .DATA_WIDTH(ADD_LOW_WIDTH)
+hsf3_aalu_s2 #(
+    .EXPONENT_WIDTH(EXPONENT_WIDTH),
+    .MANTISSA_WIDTH(MANTISSA_WIDTH)
 )
-cadder_carry_inst
+aalu_s2_inst
 (
-    .op_a_in   (c_eff_low       ),
-    .op_b_in   (prod_low        ),
-    .invert_a  (flags_in.add_sub),
-    .carry_in  (1'b1            ),
-    .result_out(sum_carry_low   ),
-    .carry_out (                )
+    .mant_sum_low_in(s2_mant_sum_low_in),
+    .c_eff_high_in  (s2_c_eff_high_in  ),
+    .exp_base_in    (s2_exp_base_in    ),
+    .flags_in       (s2_flags_in       ),
+    .mant_sum_out   (mant_sum_out      ),
+    .exp_base_out   (exp_base_out      ),
+    .flags_out      (flags_out         )
 );
-
-// Mantissa result generation
-assign c_high_non_zero       = |c_eff_high;
-assign mant_is_neg           = flags_in.add_sub && (c_high_non_zero || !c_has_carry_low);
-
-always_comb begin : mant_low_sel
-    if (mant_is_neg) begin
-        mant_sum_low = ~sum_non_carry_low;
-    end
-    else if (flags_in.add_sub && !flags_in.c_sft_sticky) begin
-        mant_sum_low = sum_carry_low;
-    end
-    else begin
-        mant_sum_low = sum_non_carry_low;
-    end
-end : mant_low_sel
-
-always_comb begin : mant_high_sel
-    if (!flags_in.add_sub) begin
-        mant_sum_high = c_has_carry_low ?
-            (c_eff_high + ADD_HIGH_WIDTH'(1)) : c_eff_high;
-    end
-    else if (mant_is_neg) begin
-        mant_sum_high = c_has_carry_low ?
-            (c_eff_high - ADD_HIGH_WIDTH'(1)) : c_eff_high;
-    end
-    else begin
-        mant_sum_high = '0;
-    end
-end : mant_high_sel
-
-assign mant_sum              = {mant_sum_high, mant_sum_low, flags_in.c_sft_sticky};
-
-// Forward the encoded bypass mantissa and exponent.
-// Fix on v0.3, use mux on lower bits of mant_sum_out.
-always_comb begin : bypass_fwd
-    // MSB slice, forward directly because the bypass result
-    // only use LSBs (<MANTISSA_WIDTH)
-    mant_sum_out[SUM_WIDTH - 1 : MANTISSA_WIDTH] =
-        mant_sum[SUM_WIDTH - 1 : MANTISSA_WIDTH];
-
-    // LSB slice
-    mant_sum_out[MANTISSA_WIDTH - 1:0]           = flags_in.result_pass ?
-        c_aligned_in[MANTISSA_WIDTH - 1:0] : mant_sum[MANTISSA_WIDTH - 1:0];
-
-    exp_base_out                                 = exp_base_in;
-end : bypass_fwd
-
-// Pass other flags
-assign flags_out.result_pass = flags_in.result_pass;
-assign flags_out.result_sign = (flags_in.result_pass || mant_is_neg) ? flags_in.c_sign : flags_in.prod_sign;
-assign flags_out.pass_inf    = flags_in.pass_inf;
-assign flags_out.pass_nan    = flags_in.pass_nan;
 
 endmodule : hsf3_aalu

@@ -12,19 +12,22 @@
 # AUTHOR:    Onodera Tsusaki
 # EMAIL:     apertureelectronic@outlook.com
 #-------------------------------------------------------------------------
-# RELEASE VERSION: 0.1
+# RELEASE VERSION: 0.2
 # VERSION DESCRIPTION: First release
 #-------------------------------------------------------------------------
 # RELEASES:
 # VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
 # 0.1        O. Tsusaki    2026/12/10    First release
+# 0.2        O. Tsusaki    2026/12/15    Update the main clock freq. to 450MHz 
+#                                        for high-performance pipeline 
+#                                        evaluation.
 #-------------------------------------------------------------------------
 # PURPOSE: Timing constraint file for performance evaluation in Synplify
 #
 #-------------------------------------------------------------------------
 
 # Create the main clock
-create_clock -name clk -period 2.857 [get_ports {clk}]
+create_clock -name clk -period 2.222 [get_ports {clk}]
 
 # Assume the input delay to analysis timing on input stage
 set_input_delay -clock clk -max 0.350 [get_ports {op_a_in* op_b_in* op_c_in* op_valid}]

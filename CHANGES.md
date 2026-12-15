@@ -1,5 +1,13 @@
 # Changes of HSF3-FPFMA-PIPE
 
+## v0.6, Dec 15, 2026
+Added configurable 5 to 10-stage pipeline latency (`LATENCY` and `MANUAL_SLICE`) so latency and fMax can be traded off for FPGA and ASIC targets.
+
+- Replaced intermediate skid buffers with plain clock-enabled DFFs driven by a shared pipeline enable and a valid shift register, keeping a single skid buffer at the output. This reduces area and control sets while preserving `II = 1` throughput and full backpressure.
+- Split each of the five pipeline stages into two combinational sub-stages with optional intra-stage registers. `LATENCY = 6..10` slices stages automatically (`MALU`, `Renorm`, `AALU`, `Preproc`, `RndPack`), or `MANUAL_SLICE` can override the 5-bit mask directly.
+- Folded the alignment anchor offset into stage I product exponent summation to remove extra constant adders in stage II (MALU).
+- Added variable-latency and manual-slice cases to the Cocotb regression suite.
+
 ## v0.5, Dec 13, 2026
 First version supporting Denormals Are Zero (DAZ) / Flush-to-Zero (FTZ) mode. This mode can significantly reduce area and improve fMax, and is widely used in AI and DSP workloads where subnormal numbers are rarely required.
 

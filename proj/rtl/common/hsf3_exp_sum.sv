@@ -12,21 +12,26 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 0.1
-// VERSION DESCRIPTION: First Edition
+// RELEASE VERSION: 0.2
+// VERSION DESCRIPTION: Add EXTRA_OFFSET parameter for constant offset folding
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
 // 0.1        O. Tsusaki    2025/12/2     First Edition cloned from HSF2 v0.2
+// 0.2        O. Tsusaki    2026/12/15    Add EXTRA_OFFSET parameter to fold
+//                                        downstream constant exponent offset
+//                                        into the bias subtraction
 //-------------------------------------------------------------------------
 // PURPOSE: Exponent summary (signed real exponent) for FMA
 //
 //-------------------------------------------------------------------------
 // PARAMETERS:
-// PARAMETER NAME  RANGE           DESCRIPTION                 DEFAULT VALUE
-// EXPONENT_WIDTH  1-32            Exponent bit width          8
-// MANTISSA_WIDTH  1-128           Mantissa bit width          23
-// REXP_WIDTH      1-33            Signed real exponent width  9
+// PARAMETER NAME  RANGE           DESCRIPTION                        DEFAULT VALUE
+// EXPONENT_WIDTH  1-32            Exponent bit width                 8
+// REXP_WIDTH      1-33            Signed real exponent width         9
+// EXTRA_OFFSET    int             Extra signed offset added to       0
+//                                 product exponent (folded into
+//                                 bias subtraction)
 //-FHDR--------------------------------------------------------------------
 
 `include "hs_ifr_global.svh"
@@ -42,7 +47,8 @@ module hsf3_exp_sum
 #(
     parameter  int EXPONENT_WIDTH = 8,
     parameter  int REXP_WIDTH     = 9,
-    `LP_MODULE int EXP_SUM_WIDTH = REXP_WIDTH + 2
+    parameter  int EXTRA_OFFSET   = 0,
+    `LP_MODULE int EXP_SUM_WIDTH  = REXP_WIDTH + 2
 )
 (
     input  logic signed [REXP_WIDTH - 1:0]    rexp_a_in,
@@ -60,11 +66,11 @@ sexp_t rexp_b;
 sexp_t prod_exp_int;
 
 // Extend the signed exponent
-assign offset       = sexp_t'((1 << (EXPONENT_WIDTH - 1)) - 1);
+assign offset       = sexp_t'((1 << (EXPONENT_WIDTH - 1)) - 1) - sexp_t'(EXTRA_OFFSET);
 assign rexp_a       = sexp_t'(rexp_a_in);
 assign rexp_b       = sexp_t'(rexp_b_in);
 
-// Product exponent = expA + expB - offset
+// Product exponent = expA + expB - (bias - EXTRA_OFFSET)
 assign prod_exp_int = rexp_a + rexp_b - offset;
 assign prod_exp     = prod_exp_int;
 

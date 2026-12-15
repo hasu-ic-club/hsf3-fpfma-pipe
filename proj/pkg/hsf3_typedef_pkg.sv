@@ -57,7 +57,31 @@ package hsf3_typedef_pkg;
         logic result_pass;
         logic pass_nan;
         logic pass_inf;
+
+        logic op_a_denorm;
+        logic op_b_denorm;
+        logic op_c_denorm;
+    } preproc_s1_flags_s;
+
+    typedef struct packed
+    {
+        logic prod_sign;
+        logic c_sign;
+        logic c_zero;
+        logic result_pass;
+        logic pass_nan;
+        logic pass_inf;
     } preproc_flags_s;
+
+    typedef struct packed
+    {
+        logic prod_sign;
+        logic c_sign;
+        logic add_sub;
+        logic result_pass;
+        logic pass_nan;
+        logic pass_inf;
+    } malu_s1_flags_s;
 
     typedef struct packed
     {
@@ -70,6 +94,18 @@ package hsf3_typedef_pkg;
 
         logic c_sft_sticky;
     } malu_flags_s;
+
+    typedef struct packed
+    {
+        logic result_sign;
+        logic result_pass;
+        logic pass_nan;
+        logic pass_inf;
+
+        logic add_sub;
+        logic c_has_carry_low;
+        logic mant_is_neg;
+    } aalu_s1_flags_s;
 
     typedef struct packed
     {
@@ -90,14 +126,23 @@ package hsf3_typedef_pkg;
 
     typedef struct packed
     {
+        logic result_sign;
+        logic result_pass;
+        logic pass_nan;
+        logic pass_inf;
+        logic window_empty;
+    } renorm_s1_flags_s;
+
+    typedef struct packed
+    {
         logic is_nan;
         logic is_inf;
     } exception_flags_s;
 
-    localparam int RENORM_FINE_OFFSET_WIDTH = 3;
+    localparam int RENORM_FINE_OFF_W = 3;
 
     // 2-bit for guard and round, and extra 2^N-bit for maximum offset in group
-    localparam int RENORM_WINDOW_EXTRA_BITS = 2 + (1 << RENORM_FINE_OFFSET_WIDTH) - 1;
+    localparam int RENORM_WIN_EXT_BITS = 2 + (1 << RENORM_FINE_OFF_W) - 1;
 
-    typedef logic [RENORM_FINE_OFFSET_WIDTH - 1:0] renorm_fine_off_t;
+    typedef logic [RENORM_FINE_OFF_W - 1:0] renorm_fine_off_t;
 endpackage : hsf3_typedef_pkg

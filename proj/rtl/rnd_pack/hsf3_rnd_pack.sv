@@ -12,8 +12,8 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 0.3
-// VERSION DESCRIPTION: Support FTZ mode
+// RELEASE VERSION: 1.0
+// VERSION DESCRIPTION: Introduce multi-stage Rnd/Pack architecture
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
@@ -22,6 +22,20 @@
 //                                        This module receives the coarse shift amounts
 //                                        from renorm stage and calculate the final result.
 // 0.3        O. Tsusaki    2026/12/13    Add support to FTZ mode
+// 1.0        O. Tsusaki    2026/12/15    Introduce multi-stage Rnd/Pack architecture.
+//                                        We divided Rnd/Pack into 2 stages, S1 and S2.
+//                                        S1 performs fine renormalization shifting on the
+//                                         coarse window to extract the pre-round mantissa
+//                                         and GRS bits.
+//                                        S2 performs GRS rounding, post-round renorm,
+//                                         overflow/underflow handling, final packing, and
+//                                         exception flag classification.
+//                                        Internal signals are exported as S1 and S2 interfaces:
+//                                        - For better performance, user can insert
+//                                          a pipeline slice between S1 and S2 interfaces.
+//                                        - For lower DFF usage or shorter latency,
+//                                          user can connect S1 and S2 interfaces
+//                                          name-by-name directly.
 //-------------------------------------------------------------------------
 // PURPOSE: Rounding and repack unit (stage) for pipelined FMA
 //
@@ -30,7 +44,7 @@
 // PARAMETER NAME  RANGE           DESCRIPTION             DEFAULT VALUE
 // EXPONENT_WIDTH  1-32            Exponent bit width      8
 // MANTISSA_WIDTH  1-128           Mantissa bit width      23
-// FP_ROUND_MODE   fp_round_mode_s Floating point rounding FP_ROUND_MODE_TIES_TO_EVEN
+// FP_ROUND_MODE   fp_round_mode_e Floating point rounding FP_ROUND_MODE_TIES_TO_EVEN
 //                                 mode
 // EN_FTZ_MODE     BOOL_FALSE/     Enable FTZ mode         BOOL_FALSE
 //                 BOOL_TRUE
@@ -54,152 +68,69 @@ import hs_ifr_misc_typedefs_pkg::*;
     parameter int             MANTISSA_WIDTH = 23,
     parameter bool_e          EN_FTZ_MODE    = BOOL_FALSE,
     parameter fp_round_mode_e FP_ROUND_MODE  = FP_ROUND_MODE_TIES_TO_EVEN,
-    `LP_MODULE int OP_WIDTH        = 1 + EXPONENT_WIDTH + MANTISSA_WIDTH,
-    `LP_MODULE int LZC_WIDTH       = $clog2(MANTISSA_WIDTH + 1 + 1),
-    `LP_MODULE int REXP_WIDTH      = hs_math_basic_pkg::max(EXPONENT_WIDTH, LZC_WIDTH) + 1,
-    `LP_MODULE int REXP_SUM_WIDTH  = REXP_WIDTH + 2,
-    `LP_MODULE int WINDOW_WIDTH    = MANTISSA_WIDTH + 1 + RENORM_WINDOW_EXTRA_BITS
+    `LP_MODULE int OP_WIDTH       = 1 + EXPONENT_WIDTH + MANTISSA_WIDTH,
+    `LP_MODULE int LZC_WIDTH      = $clog2(MANTISSA_WIDTH + 1 + 1),
+    `LP_MODULE int REXP_WIDTH     = hs_math_basic_pkg::max(EXPONENT_WIDTH, LZC_WIDTH) + 1,
+    `LP_MODULE int REXP_SUM_WIDTH = REXP_WIDTH + 2,
+    `LP_MODULE int EXT_MANT_WIDTH = MANTISSA_WIDTH + 1,
+    `LP_MODULE int WINDOW_WIDTH   = EXT_MANT_WIDTH + RENORM_WIN_EXT_BITS
 )
 (
     // Input renormalization result
-    input  logic                    [WINDOW_WIDTH - 1:0]   coarse_window_in,
-    input  renorm_fine_off_t                               fine_offset_in,
-    input  logic                                           coarse_sticky_in,
-    input  logic             signed [REXP_SUM_WIDTH - 1:0] exp_rnd_in,
+    input  logic        [WINDOW_WIDTH - 1:0]   coarse_window_in,
+    input  renorm_fine_off_t                   fine_offset_in,
+    input  logic                               coarse_sticky_in,
+    input  logic signed [REXP_SUM_WIDTH - 1:0] exp_rnd_in,
+    input  renorm_flags_s                      flags_in,
 
-    input  renorm_flags_s                                  flags_in,
+    // S1 output
+    output logic        [EXT_MANT_WIDTH - 1:0] s1_mant_pre_rnd_out,
+    output grs_s                               s1_grs_out,
+    output logic signed [REXP_SUM_WIDTH - 1:0] s1_exp_rnd_out,
+    output renorm_flags_s                      s1_flags_out,
 
-    output logic                    [OP_WIDTH - 1:0]       result_out,
-    output exception_flags_s                               exception_out
+    // S2 input
+    input  logic        [EXT_MANT_WIDTH - 1:0] s2_mant_pre_rnd_in,
+    input  grs_s                               s2_grs_in,
+    input  logic signed [REXP_SUM_WIDTH - 1:0] s2_exp_rnd_in,
+    input  renorm_flags_s                      s2_flags_in,
+
+    // Final packed result and exceptions
+    output logic        [OP_WIDTH - 1:0]       result_out,
+    output exception_flags_s                   exception_out
 );
 
-`HSF3_MANTISSA_TYPEDEF(MANTISSA_WIDTH);
-`HSF3_EXPONENT_TYPEDEF(EXPONENT_WIDTH);
-
-`HSF3_EXT_MANT_TYPEDEF(MANTISSA_WIDTH);
-
-`HSF3_FP_TYPEDEF(EXPONENT_WIDTH, MANTISSA_WIDTH);
-
-typedef logic signed [REXP_SUM_WIDTH - 1:0] srexp_t;
-
-localparam    fp_exp_t INF_EXPONENT        = '1;
-localparam    fp_exp_t MAX_FINITE_EXPONENT = INF_EXPONENT - fp_exp_t'(1);
-
-// Fine renormalization output
-fp_ext_mant_t          mant_pre_rnd;
-grs_s                  grs;
-
-// GRS rounding output
-fp_ext_mant_t          rnd_mant;
-logic                  rnd_cout;
-
-// Rounding and renormalization result
-srexp_t                rnd_renorm_exp;
-fp_ext_mant_t          rnd_renorm_mant;
-logic                  hidden_bit;
-logic                  finite_overflow;
-logic                  finite_underflow;                                 // Only for FTZ
-logic                  ovfl_to_inf;
-
-// Output result
-fp_s                   fp_out;
-
-hsf3_renorm_fine #(
+hsf3_rndpack_s1 #(
+    .EXPONENT_WIDTH(EXPONENT_WIDTH),
     .MANTISSA_WIDTH(MANTISSA_WIDTH)
 )
-renorm_fine_inst
+rndpack_s1_inst
 (
-    .coarse_window_in(coarse_window_in),
-    .fine_offset_in  (fine_offset_in  ),
-    .coarse_sticky_in(coarse_sticky_in),
-    .mant_pre_rnd_out(mant_pre_rnd    ),
-    .grs_out         (grs             )
+    .coarse_window_in(coarse_window_in   ),
+    .fine_offset_in  (fine_offset_in     ),
+    .coarse_sticky_in(coarse_sticky_in   ),
+    .exp_rnd_in      (exp_rnd_in         ),
+    .flags_in        (flags_in           ),
+    .mant_pre_rnd_out(s1_mant_pre_rnd_out),
+    .grs_out         (s1_grs_out         ),
+    .exp_rnd_out     (s1_exp_rnd_out     ),
+    .flags_out       (s1_flags_out       )
 );
 
-// GRS rounding
-hsf3_grs_round #(
+hsf3_rndpack_s2 #(
+    .EXPONENT_WIDTH(EXPONENT_WIDTH),
     .MANTISSA_WIDTH(MANTISSA_WIDTH),
+    .EN_FTZ_MODE   (EN_FTZ_MODE   ),
     .FP_ROUND_MODE (FP_ROUND_MODE )
 )
-grs_round_inst
+rndpack_s2_inst
 (
-    .sign_in     (flags_in.result_sign),
-    .ext_mant_in (mant_pre_rnd        ),
-    .grs_in      (grs                 ),
-    .rnd_mant_out(rnd_mant            ),
-    .rnd_cout    (rnd_cout            )
+    .mant_pre_rnd_in(s2_mant_pre_rnd_in),
+    .grs_in         (s2_grs_in         ),
+    .exp_rnd_in     (s2_exp_rnd_in     ),
+    .flags_in       (s2_flags_in       ),
+    .result_out     (result_out        ),
+    .exception_out  (exception_out     )
 );
-
-// Determine the rounded renormalization exponent and mantissa
-always_comb begin : rnd_cout_sel
-    if (rnd_cout) begin
-        rnd_renorm_exp  = (exp_rnd_in + srexp_t'(1));
-        rnd_renorm_mant = {rnd_cout, rnd_mant[1 +: MANTISSA_WIDTH]};
-    end
-    else begin
-        rnd_renorm_exp  = exp_rnd_in;
-        rnd_renorm_mant = rnd_mant;
-    end
-end : rnd_cout_sel
-
-// Hidden bit
-assign hidden_bit      = rnd_renorm_mant[MANTISSA_WIDTH];
-
-// Compare the full exponent before truncating it for packing.
-assign finite_overflow = hidden_bit &&
-    (rnd_renorm_exp > srexp_t'({1'b0, MAX_FINITE_EXPONENT}));
-assign ovfl_to_inf     = (FP_ROUND_MODE == FP_ROUND_MODE_TIES_TO_EVEN) ||
-    ((FP_ROUND_MODE == FP_ROUND_MODE_TOWARD_POSITIVE) && !flags_in.result_sign) ||
-    ((FP_ROUND_MODE == FP_ROUND_MODE_TOWARD_NEGATIVE) && flags_in.result_sign);
-
-// FTZ mode: any non-zero result with exp_norm < 1 flushes to signed zero
-`GENERATE_START
-if (EN_FTZ_MODE == BOOL_FALSE) begin : g_prec_no_udfl
-    assign finite_underflow = '0;
-end : g_prec_no_udfl
-else begin : g_ftz_udfl
-    assign finite_underflow = (exp_rnd_in < srexp_t'(1));
-end : g_ftz_udfl
-`GENERATE_END
-
-// Output selection
-always_comb begin : out_mux
-    if (flags_in.result_pass) begin
-        fp_out.sign     = flags_in.result_sign;
-        fp_out.exp      = exp_rnd_in[EXPONENT_WIDTH - 1:0];
-        fp_out.mantissa = mant_pre_rnd[MANTISSA_WIDTH - 1:0];
-    end
-    else if (flags_in.exact_zero) begin
-        fp_out.sign     = (FP_ROUND_MODE == FP_ROUND_MODE_TOWARD_NEGATIVE);
-        fp_out.exp      = '0;
-        fp_out.mantissa = '0;
-    end
-    else if (finite_underflow) begin    // Only for FTZ, flush to zero
-        fp_out.sign     = flags_in.result_sign;
-        fp_out.exp      = '0;
-        fp_out.mantissa = '0;
-    end
-    else if (finite_overflow) begin
-        fp_out.sign     = flags_in.result_sign;
-        fp_out.exp      = ovfl_to_inf ? INF_EXPONENT : MAX_FINITE_EXPONENT;
-        fp_out.mantissa = ovfl_to_inf ? '0 : '1;
-    end
-    else begin
-        fp_out.sign     = flags_in.result_sign;
-        fp_out.exp      = (EN_FTZ_MODE == BOOL_TRUE || hidden_bit) ?
-            rnd_renorm_exp[EXPONENT_WIDTH - 1:0] : '0;
-        fp_out.mantissa = rnd_renorm_mant[MANTISSA_WIDTH - 1:0];
-    end
-end : out_mux
-
-assign result_out      = fp_out;
-
-// Classify the selected result, including bypasses and overflow results.
-always_comb begin : e_flag_out
-    exception_out.is_nan = flags_in.result_pass && flags_in.pass_nan;
-    exception_out.is_inf = (flags_in.result_pass && flags_in.pass_inf) ||
-        (!flags_in.result_pass && !flags_in.exact_zero && !finite_underflow &&
-            finite_overflow && ovfl_to_inf);
-end : e_flag_out
 
 endmodule : hsf3_rnd_pack

@@ -45,7 +45,7 @@ import hsf3_typedef_pkg::*;
 #(
     parameter  int MANTISSA_WIDTH = 23,
     `LP_MODULE int EXT_MANT_WIDTH = MANTISSA_WIDTH + 1,
-    `LP_MODULE int WINDOW_WIDTH   = EXT_MANT_WIDTH + RENORM_WINDOW_EXTRA_BITS
+    `LP_MODULE int WINDOW_WIDTH   = EXT_MANT_WIDTH + RENORM_WIN_EXT_BITS
 )
 (
     input  logic             [WINDOW_WIDTH - 1:0]   coarse_window_in,
@@ -57,9 +57,9 @@ import hsf3_typedef_pkg::*;
 );
 
 localparam int                                         MANT_GR_WIDTH    = EXT_MANT_WIDTH + 2;
-localparam int                                         FINE_HIGH_BIT    = RENORM_FINE_OFFSET_WIDTH - 1;
+localparam int                                         FINE_HIGH_BIT    = RENORM_FINE_OFF_W - 1;
 localparam int                                         FINE_HIGH_SHIFT  = 1 << FINE_HIGH_BIT;
-localparam int                                         FINE_STICKY_BITS = (1 << RENORM_FINE_OFFSET_WIDTH) - 1;
+localparam int                                         FINE_STICKY_BITS = (1 << RENORM_FINE_OFF_W) - 1;
 
 logic          [MANT_GR_WIDTH + FINE_HIGH_SHIFT - 1:0] fine_mid;
 logic          [MANT_GR_WIDTH - 1:0]                   mant_gr;

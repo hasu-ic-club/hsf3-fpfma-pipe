@@ -12,14 +12,16 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 0.3
-// VERSION DESCRIPTION: Add EN_DAZ_FTZ_MODE parameter
+// RELEASE VERSION: 0.4
+// VERSION DESCRIPTION: Add LATENCY and MANUAL_SLICE parameters
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
 // 0.1        O. Tsusaki    2026/11/24    Initial version
 // 0.2        O. Tsusaki    2026/12/9     Add EN_LAST_CTRL_PIPE parameter
 // 0.3        O. Tsusaki    2026/12/13    Add EN_DAZ_FTZ_MODE parameter
+// 0.4        O. Tsusaki    2026/12/15    Add LATENCY and MANUAL_SLICE parameters
+//                                        and export tb_manual_slice inspection port
 //-------------------------------------------------------------------------
 // PURPOSE: Cocotb testbench DUV wrapper for HSF3
 //          This wrapper solved the problem that FP_ROUND_MODE can no be passed
@@ -34,6 +36,9 @@
 // EN_LAST_CTRL_PIPE int             Enable last control     0
 //                                   pipeline registers
 // EN_DAZ_FTZ_MODE   int             Enable DAZ/FTZ mode     0
+// LATENCY           5-10            Pipeline latency        5
+// MANUAL_SLICE      0-31            Manual 5-bit slice mask 0
+//                                   (0 = automatic slicing)
 //
 //-FHDR--------------------------------------------------------------------
 
@@ -56,6 +61,8 @@ import hsf3_typedef_pkg::fp_round_mode_e;
     parameter int FP_ROUND_MODE     = 0,
     parameter int EN_LAST_CTRL_PIPE = 0,
     parameter int EN_DAZ_FTZ_MODE   = 0,
+    parameter int LATENCY           = 5,
+    parameter int MANUAL_SLICE      = 0,
     `LP_MODULE int OP_WIDTH = 1 + EXPONENT_WIDTH + MANTISSA_WIDTH
 )
 (
@@ -86,7 +93,8 @@ import hsf3_typedef_pkg::fp_round_mode_e;
     output logic [31:0]           tb_fp_round_mode,
     output logic [31:0]           tb_en_last_ctrl_pipe,
     output logic [31:0]           tb_en_daz_ftz_mode,
-    output logic [31:0]           tb_pipeline_latency
+    output logic [31:0]           tb_pipeline_latency,
+    output logic [31:0]           tb_manual_slice
 );
 
 hsf3_fpfma_pipe #(
@@ -94,7 +102,9 @@ hsf3_fpfma_pipe #(
     .MANTISSA_WIDTH   (MANTISSA_WIDTH                 ),
     .FP_ROUND_MODE    (fp_round_mode_e'(FP_ROUND_MODE)),
     .EN_LAST_CTRL_PIPE(bool_e'(EN_LAST_CTRL_PIPE)     ),
-    .EN_DAZ_FTZ_MODE  (bool_e'(EN_DAZ_FTZ_MODE)       )
+    .EN_DAZ_FTZ_MODE  (bool_e'(EN_DAZ_FTZ_MODE)       ),
+    .LATENCY          (LATENCY                        ),
+    .MANUAL_SLICE     (5'(MANUAL_SLICE)               )
 )
 duv
 (
@@ -118,6 +128,7 @@ assign tb_mantissa_width    = 32'(MANTISSA_WIDTH);
 assign tb_fp_round_mode     = 32'(FP_ROUND_MODE);
 assign tb_en_last_ctrl_pipe = 32'(EN_LAST_CTRL_PIPE);
 assign tb_en_daz_ftz_mode   = 32'(EN_DAZ_FTZ_MODE);
-assign tb_pipeline_latency  = 32'(5);
+assign tb_pipeline_latency  = 32'(LATENCY);
+assign tb_manual_slice      = 32'(MANUAL_SLICE);
 
 endmodule : hsf3_fpfma_pipe_tb_wrap
