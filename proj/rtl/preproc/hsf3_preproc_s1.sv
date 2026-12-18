@@ -12,27 +12,27 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 0.1
-// VERSION DESCRIPTION: First edition
+// RELEASE VERSION: 0.2
+// VERSION DESCRIPTION: Support mixed MUL/ACC precision
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
 // 0.1        O. Tsusaki    2026/12/15    First Edition
+// 0.2        O. Tsusaki    2026/12/18    Support separate MUL/ACC precision widths
 //-------------------------------------------------------------------------
-// PURPOSE: Part (stage) I of operand preprocessing unit (Preproc)
-//          for pipelined FMA.
-//          This module performs DAZ input masking, boundary/special-value
-//          classification (including bypass resolution), hidden-bit
-//          extension, and leading-zero counting (LZC) for subnormals.
+// PURPOSE: Part I of operand preprocessing unit (Preproc) for pipelined FMA.
+//          DAZ masking, special-value classification, hidden-bit extension, and LZC.
 //-------------------------------------------------------------------------
 // PARAMETERS:
-// PARAMETER NAME  RANGE           DESCRIPTION             DEFAULT VALUE
-// EXPONENT_WIDTH  1-32            Exponent bit width      8
-// MANTISSA_WIDTH  1-128           Mantissa bit width      23
-// FP_ROUND_MODE   fp_round_mode_e Floating point rounding FP_ROUND_MODE_TIES_TO_EVEN
-//                                 mode
-// EN_DAZ_MODE     BOOL_FALSE/     Enable DAZ mode         BOOL_FALSE
-//                 BOOL_TRUE
+// PARAMETER NAME      RANGE           DESCRIPTION                 DEFAULT VALUE
+// MUL_EXPONENT_WIDTH  1-32            Multiplier exponent width   8
+// MUL_MANTISSA_WIDTH  1-128           Multiplier mantissa width   23
+// ACC_EXPONENT_WIDTH  1-32            Accumulator exponent width  8
+// ACC_MANTISSA_WIDTH  1-128           Accumulator mantissa width  23
+// FP_ROUND_MODE       fp_round_mode_e Floating point rounding     FP_ROUND_MODE_TIES_TO_EVEN
+//                                     mode
+// EN_DAZ_MODE         BOOL_FALSE/     Enable DAZ mode             BOOL_FALSE
+//                     BOOL_TRUE
 //-FHDR--------------------------------------------------------------------
 
 `include "hs_ifr_global.svh"
@@ -49,78 +49,85 @@ module hsf3_preproc_s1
 import hsf3_typedef_pkg::*;
 import hs_ifr_misc_typedefs_pkg::*;
 #(
-    parameter int             EXPONENT_WIDTH = 8,
-    parameter int             MANTISSA_WIDTH = 23,
-    parameter fp_round_mode_e FP_ROUND_MODE  = FP_ROUND_MODE_TIES_TO_EVEN,
-    parameter bool_e          EN_DAZ_MODE    = BOOL_FALSE,
-    `LP_MODULE int OP_WIDTH  = 1 + EXPONENT_WIDTH + MANTISSA_WIDTH,
-    `LP_MODULE int LZC_WIDTH = $clog2(MANTISSA_WIDTH + 1 + 1)
+    parameter int             MUL_EXPONENT_WIDTH = 8,
+    parameter int             MUL_MANTISSA_WIDTH = 23,
+    parameter int             ACC_EXPONENT_WIDTH = 8,
+    parameter int             ACC_MANTISSA_WIDTH = 23,
+    parameter fp_round_mode_e FP_ROUND_MODE      = FP_ROUND_MODE_TIES_TO_EVEN,
+    parameter bool_e          EN_DAZ_MODE        = BOOL_FALSE,
+    `LP_MODULE int MUL_OP_WIDTH  = hsf3_op_width(MUL_EXPONENT_WIDTH, MUL_MANTISSA_WIDTH),
+    `LP_MODULE int ACC_OP_WIDTH  = hsf3_op_width(ACC_EXPONENT_WIDTH, ACC_MANTISSA_WIDTH),
+    `LP_MODULE int MUL_LZC_WIDTH = hsf3_lzc_width(MUL_MANTISSA_WIDTH),
+    `LP_MODULE int ACC_LZC_WIDTH = hsf3_lzc_width(ACC_MANTISSA_WIDTH)
 )
 (
     // Input operands
-    input  logic [OP_WIDTH - 1:0]       op_a_in,
-    input  logic [OP_WIDTH - 1:0]       op_b_in,
-    input  logic [OP_WIDTH - 1:0]       op_c_in,
+    input  logic [MUL_OP_WIDTH - 1:0]       op_a_in,
+    input  logic [MUL_OP_WIDTH - 1:0]       op_b_in,
+    input  logic [ACC_OP_WIDTH - 1:0]       op_c_in,
 
     // Output to Preproc S2
-    output logic [MANTISSA_WIDTH:0]     ext_mant_a_out,
-    output logic [MANTISSA_WIDTH:0]     ext_mant_b_out,
-    output logic [MANTISSA_WIDTH:0]     ext_mant_c_out,
-    output logic [EXPONENT_WIDTH - 1:0] exp_a_out,
-    output logic [EXPONENT_WIDTH - 1:0] exp_b_out,
-    output logic [EXPONENT_WIDTH - 1:0] exp_c_out,
-    output logic [LZC_WIDTH - 1:0]      lzc_a_out,
-    output logic [LZC_WIDTH - 1:0]      lzc_b_out,
-    output logic [LZC_WIDTH - 1:0]      lzc_c_out,
-    output preproc_s1_flags_s           flags_out
+    output logic [MUL_MANTISSA_WIDTH:0]     ext_mant_a_out,
+    output logic [MUL_MANTISSA_WIDTH:0]     ext_mant_b_out,
+    output logic [ACC_MANTISSA_WIDTH:0]     ext_mant_c_out,
+    output logic [MUL_EXPONENT_WIDTH - 1:0] exp_a_out,
+    output logic [MUL_EXPONENT_WIDTH - 1:0] exp_b_out,
+    output logic [ACC_EXPONENT_WIDTH - 1:0] exp_c_out,
+    output logic [MUL_LZC_WIDTH - 1:0]      lzc_a_out,
+    output logic [MUL_LZC_WIDTH - 1:0]      lzc_b_out,
+    output logic [ACC_LZC_WIDTH - 1:0]      lzc_c_out,
+    output preproc_s1_flags_s               flags_out
 );
 
-`HSF3_FP_TYPEDEF(EXPONENT_WIDTH, MANTISSA_WIDTH);
-`HSF3_EXT_MANT_TYPEDEF(MANTISSA_WIDTH);
+`HSF3_FP_TYPEDEF_NAMED(mul_fp_s, MUL_EXPONENT_WIDTH, MUL_MANTISSA_WIDTH);
+`HSF3_FP_TYPEDEF_NAMED(acc_fp_s, ACC_EXPONENT_WIDTH, ACC_MANTISSA_WIDTH);
+`HSF3_EXT_MANT_TYPEDEF_NAMED(mul_ext_mant_t, MUL_MANTISSA_WIDTH);
+`HSF3_EXT_MANT_TYPEDEF_NAMED(acc_ext_mant_t, ACC_MANTISSA_WIDTH);
 
-typedef logic [LZC_WIDTH - 1:0] lzc_t;
+typedef logic [MUL_LZC_WIDTH - 1:0] mul_lzc_t;
+typedef logic [ACC_LZC_WIDTH - 1:0] acc_lzc_t;
 
 // For linter: avoid unused bits
-logic         _unused_ok;
+logic          _unused_ok;
 
 // FP format structure
-fp_s          op_a_fp;
-fp_s          op_b_fp;
-fp_s          op_c_fp;
-fp_s          pass_result;
+mul_fp_s       op_a_fp;
+mul_fp_s       op_b_fp;
+acc_fp_s       op_c_fp;
+acc_fp_s       pass_result;
 
 // Effective operands (for DAZ mode)
-fp_s          op_a_eff_fp;
-fp_s          op_b_eff_fp;
-fp_s          op_c_eff_fp;
+mul_fp_s       op_a_eff_fp;
+mul_fp_s       op_b_eff_fp;
+acc_fp_s       op_c_eff_fp;
 
 // Extended mantissa
-fp_ext_mant_t ext_mant_a;
-fp_ext_mant_t ext_mant_b;
-fp_ext_mant_t ext_mant_c;
+mul_ext_mant_t ext_mant_a;
+mul_ext_mant_t ext_mant_b;
+acc_ext_mant_t ext_mant_c;
 
 // Operand and product classification
-logic         op_a_denorm;
-logic         op_b_denorm;
-logic         op_c_denorm;
-logic         op_c_nan;
-logic         op_c_inf;
-logic         op_c_zero;
-logic         prod_nan;
-logic         prod_inf;
-logic         prod_zero;
-logic         prod_sign;
-logic         result_pass;
+logic          op_a_denorm;
+logic          op_b_denorm;
+logic          op_c_denorm;
+logic          op_c_nan;
+logic          op_c_inf;
+logic          op_c_zero;
+logic          prod_nan;
+logic          prod_inf;
+logic          prod_zero;
+logic          prod_sign;
+logic          result_pass;
 
 // LZC results
-lzc_t         lzc_mant_a;
-lzc_t         lzc_mant_b;
-lzc_t         lzc_mant_c;
+mul_lzc_t      lzc_mant_a;
+mul_lzc_t      lzc_mant_b;
+acc_lzc_t      lzc_mant_c;
 
 // Assign input operands to FP format
-assign op_a_fp               = fp_s'(op_a_in);
-assign op_b_fp               = fp_s'(op_b_in);
-assign op_c_fp               = fp_s'(op_c_in);
+assign op_a_fp               = mul_fp_s'(op_a_in);
+assign op_b_fp               = mul_fp_s'(op_b_in);
+assign op_c_fp               = acc_fp_s'(op_c_in);
 
 `GENERATE_START
 if (EN_DAZ_MODE == BOOL_FALSE) begin : g_prec_input_pass
@@ -140,8 +147,8 @@ end : g_daz_input_mask
 
 // Classify A and B and resolve special values of their product.
 hsf3_mul_sp_result_gen #(
-    .EXPONENT_WIDTH(EXPONENT_WIDTH),
-    .MANTISSA_WIDTH(MANTISSA_WIDTH)
+    .EXPONENT_WIDTH(MUL_EXPONENT_WIDTH),
+    .MANTISSA_WIDTH(MUL_MANTISSA_WIDTH)
 )
 sp_result_gen_inst
 (
@@ -156,8 +163,8 @@ sp_result_gen_inst
 );
 
 hsf3_bvd #(
-    .EXPONENT_WIDTH(EXPONENT_WIDTH),
-    .MANTISSA_WIDTH(MANTISSA_WIDTH)
+    .EXPONENT_WIDTH(ACC_EXPONENT_WIDTH),
+    .MANTISSA_WIDTH(ACC_MANTISSA_WIDTH)
 )
 bvd_op_c_inst
 (
@@ -169,9 +176,9 @@ bvd_op_c_inst
 );
 
 hsf3_fma_sp_result_gen #(
-    .EXPONENT_WIDTH(EXPONENT_WIDTH),
-    .MANTISSA_WIDTH(MANTISSA_WIDTH),
-    .FP_ROUND_MODE (FP_ROUND_MODE )
+    .EXPONENT_WIDTH(ACC_EXPONENT_WIDTH),
+    .MANTISSA_WIDTH(ACC_MANTISSA_WIDTH),
+    .FP_ROUND_MODE (FP_ROUND_MODE     )
 )
 fma_sp_result_gen_inst
 (
@@ -198,8 +205,8 @@ assign ext_mant_c            = {|op_c_eff_fp.exp, op_c_eff_fp.mantissa};
 if (EN_DAZ_MODE == BOOL_FALSE) begin : g_precision_mode_lzc
     // Leading zero counter for de-normalized numbers
     hsf3_hblzc #(
-        .DATA_WIDTH     ($bits(fp_ext_mant_t)),
-        .LZC_BLOCK_WIDTH(4                   )
+        .DATA_WIDTH     ($bits(mul_ext_mant_t)),
+        .LZC_BLOCK_WIDTH(4                    )
     )
     lzc_mant_a_inst
     (
@@ -208,8 +215,8 @@ if (EN_DAZ_MODE == BOOL_FALSE) begin : g_precision_mode_lzc
     );
 
     hsf3_hblzc #(
-        .DATA_WIDTH     ($bits(fp_ext_mant_t)),
-        .LZC_BLOCK_WIDTH(4                   )
+        .DATA_WIDTH     ($bits(mul_ext_mant_t)),
+        .LZC_BLOCK_WIDTH(4                    )
     )
     lzc_mant_b_inst
     (
@@ -218,8 +225,8 @@ if (EN_DAZ_MODE == BOOL_FALSE) begin : g_precision_mode_lzc
     );
 
     hsf3_hblzc #(
-        .DATA_WIDTH     ($bits(fp_ext_mant_t)),
-        .LZC_BLOCK_WIDTH(4                   )
+        .DATA_WIDTH     ($bits(acc_ext_mant_t)),
+        .LZC_BLOCK_WIDTH(4                    )
     )
     lzc_mant_c_inst
     (
@@ -234,9 +241,7 @@ else begin : g_daz_mode_lzc
 end : g_daz_mode_lzc
 `GENERATE_END
 
-// On a bypass, fold pass_result into the existing C datapath fields and clear
-// C shift/denorm controls so S2 passes pass_result through unchanged without
-// carrying a separate pass_result bus across the S1/S2 boundary.
+// On a bypass, mux pass_result onto the C outputs and clear C shift/denorm controls.
 assign ext_mant_a_out        = ext_mant_a;
 assign ext_mant_b_out        = ext_mant_b;
 assign ext_mant_c_out        = result_pass ? {1'b0, pass_result.mantissa} : ext_mant_c;

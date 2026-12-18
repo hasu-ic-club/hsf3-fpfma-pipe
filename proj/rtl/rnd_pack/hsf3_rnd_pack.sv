@@ -12,8 +12,8 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 1.0
-// VERSION DESCRIPTION: Introduce multi-stage Rnd/Pack architecture
+// RELEASE VERSION: 1.1
+// VERSION DESCRIPTION: Support mixed MUL/ACC precision
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
@@ -22,32 +22,24 @@
 //                                        This module receives the coarse shift amounts
 //                                        from renorm stage and calculate the final result.
 // 0.3        O. Tsusaki    2026/12/13    Add support to FTZ mode
-// 1.0        O. Tsusaki    2026/12/15    Introduce multi-stage Rnd/Pack architecture.
-//                                        We divided Rnd/Pack into 2 stages, S1 and S2.
-//                                        S1 performs fine renormalization shifting on the
-//                                         coarse window to extract the pre-round mantissa
-//                                         and GRS bits.
-//                                        S2 performs GRS rounding, post-round renorm,
-//                                         overflow/underflow handling, final packing, and
-//                                         exception flag classification.
-//                                        Internal signals are exported as S1 and S2 interfaces:
-//                                        - For better performance, user can insert
-//                                          a pipeline slice between S1 and S2 interfaces.
-//                                        - For lower DFF usage or shorter latency,
-//                                          user can connect S1 and S2 interfaces
-//                                          name-by-name directly.
+// 1.0        O. Tsusaki    2026/12/15    Split Rnd/Pack into S1 (fine renorm) and
+//                                        S2 (rounding, packing, exceptions) with
+//                                        optional intra-stage slice ports.
+// 1.1        O. Tsusaki    2026/12/18    Support separate MUL/ACC precision widths
 //-------------------------------------------------------------------------
 // PURPOSE: Rounding and repack unit (stage) for pipelined FMA
 //
 //-------------------------------------------------------------------------
 // PARAMETERS:
-// PARAMETER NAME  RANGE           DESCRIPTION             DEFAULT VALUE
-// EXPONENT_WIDTH  1-32            Exponent bit width      8
-// MANTISSA_WIDTH  1-128           Mantissa bit width      23
-// FP_ROUND_MODE   fp_round_mode_e Floating point rounding FP_ROUND_MODE_TIES_TO_EVEN
-//                                 mode
-// EN_FTZ_MODE     BOOL_FALSE/     Enable FTZ mode         BOOL_FALSE
-//                 BOOL_TRUE
+// PARAMETER NAME      RANGE           DESCRIPTION                 DEFAULT VALUE
+// MUL_EXPONENT_WIDTH  1-32            Multiplier exponent width   8
+// MUL_MANTISSA_WIDTH  1-128           Multiplier mantissa width   23
+// ACC_EXPONENT_WIDTH  1-32            Accumulator exponent width  8
+// ACC_MANTISSA_WIDTH  1-128           Accumulator mantissa width  23
+// FP_ROUND_MODE       fp_round_mode_e Floating point rounding     FP_ROUND_MODE_TIES_TO_EVEN
+//                                     mode
+// EN_FTZ_MODE         BOOL_FALSE/     Enable FTZ mode             BOOL_FALSE
+//                     BOOL_TRUE
 //-FHDR--------------------------------------------------------------------
 
 `include "hs_ifr_global.svh"
@@ -64,15 +56,16 @@ module hsf3_rnd_pack
 import hsf3_typedef_pkg::*;
 import hs_ifr_misc_typedefs_pkg::*;
 #(
-    parameter int             EXPONENT_WIDTH = 8,
-    parameter int             MANTISSA_WIDTH = 23,
-    parameter bool_e          EN_FTZ_MODE    = BOOL_FALSE,
-    parameter fp_round_mode_e FP_ROUND_MODE  = FP_ROUND_MODE_TIES_TO_EVEN,
-    `LP_MODULE int OP_WIDTH       = 1 + EXPONENT_WIDTH + MANTISSA_WIDTH,
-    `LP_MODULE int LZC_WIDTH      = $clog2(MANTISSA_WIDTH + 1 + 1),
-    `LP_MODULE int REXP_WIDTH     = hs_math_basic_pkg::max(EXPONENT_WIDTH, LZC_WIDTH) + 1,
-    `LP_MODULE int REXP_SUM_WIDTH = REXP_WIDTH + 2,
-    `LP_MODULE int EXT_MANT_WIDTH = MANTISSA_WIDTH + 1,
+    parameter int             MUL_EXPONENT_WIDTH = 8,
+    parameter int             MUL_MANTISSA_WIDTH = 23,
+    parameter int             ACC_EXPONENT_WIDTH = 8,
+    parameter int             ACC_MANTISSA_WIDTH = 23,
+    parameter bool_e          EN_FTZ_MODE        = BOOL_FALSE,
+    parameter fp_round_mode_e FP_ROUND_MODE      = FP_ROUND_MODE_TIES_TO_EVEN,
+    `LP_MODULE int OP_WIDTH       = hsf3_op_width(ACC_EXPONENT_WIDTH, ACC_MANTISSA_WIDTH),
+    `LP_MODULE int REXP_SUM_WIDTH = hsf3_rexp_sum_width(
+            MUL_EXPONENT_WIDTH, MUL_MANTISSA_WIDTH, ACC_EXPONENT_WIDTH, ACC_MANTISSA_WIDTH),
+    `LP_MODULE int EXT_MANT_WIDTH = ACC_MANTISSA_WIDTH + 1,
     `LP_MODULE int WINDOW_WIDTH   = EXT_MANT_WIDTH + RENORM_WIN_EXT_BITS
 )
 (
@@ -101,8 +94,10 @@ import hs_ifr_misc_typedefs_pkg::*;
 );
 
 hsf3_rndpack_s1 #(
-    .EXPONENT_WIDTH(EXPONENT_WIDTH),
-    .MANTISSA_WIDTH(MANTISSA_WIDTH)
+    .MUL_EXPONENT_WIDTH(MUL_EXPONENT_WIDTH),
+    .MUL_MANTISSA_WIDTH(MUL_MANTISSA_WIDTH),
+    .ACC_EXPONENT_WIDTH(ACC_EXPONENT_WIDTH),
+    .ACC_MANTISSA_WIDTH(ACC_MANTISSA_WIDTH)
 )
 rndpack_s1_inst
 (
@@ -118,10 +113,12 @@ rndpack_s1_inst
 );
 
 hsf3_rndpack_s2 #(
-    .EXPONENT_WIDTH(EXPONENT_WIDTH),
-    .MANTISSA_WIDTH(MANTISSA_WIDTH),
-    .EN_FTZ_MODE   (EN_FTZ_MODE   ),
-    .FP_ROUND_MODE (FP_ROUND_MODE )
+    .MUL_EXPONENT_WIDTH(MUL_EXPONENT_WIDTH),
+    .MUL_MANTISSA_WIDTH(MUL_MANTISSA_WIDTH),
+    .ACC_EXPONENT_WIDTH(ACC_EXPONENT_WIDTH),
+    .ACC_MANTISSA_WIDTH(ACC_MANTISSA_WIDTH),
+    .EN_FTZ_MODE       (EN_FTZ_MODE       ),
+    .FP_ROUND_MODE     (FP_ROUND_MODE     )
 )
 rndpack_s2_inst
 (

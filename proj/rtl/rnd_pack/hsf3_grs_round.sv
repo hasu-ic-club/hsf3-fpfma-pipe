@@ -26,7 +26,7 @@
 // PARAMETERS:
 // PARAMETER NAME  RANGE           DESCRIPTION             DEFAULT VALUE
 // MANTISSA_WIDTH  1-128           Mantissa bit width      23
-// FP_ROUND_MOD    fp_round_mode_s Floating point rounding FP_ROUND_MODE_TIES_TO_EVEN
+// FP_ROUND_MODE   fp_round_mode_e Floating point rounding FP_ROUND_MODE_TIES_TO_EVEN
 //                                 mode
 //-FHDR--------------------------------------------------------------------
 

@@ -8,7 +8,7 @@
 // You may obtain a copy of the License at
 // https://solderpad.org/licenses/SHL-2.1/
 //-------------------------------------------------------------------------
-// FILE NAME: hsf3_lzc.sv
+// FILE NAME: hsf3_hblzc.sv
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------

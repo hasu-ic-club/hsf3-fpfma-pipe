@@ -12,41 +12,33 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 1.0
-// VERSION DESCRIPTION: Introduce multi-stage Preproc architecture
+// RELEASE VERSION: 1.1
+// VERSION DESCRIPTION: Support mixed MUL/ACC precision
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
 // 0.1        O. Tsusaki    2026/11/23    First Edition
 // 0.2        O. Tsusaki    2026/12/09    Fixed some lint problems
 // 0.3        O. Tsusaki    2026/12/13    Add support for DAZ mode
-// 1.0        O. Tsusaki    2026/12/15    Introduce multi-stage Preproc architecture.
-//                                        We divided Preproc into 2 stages, S1 and S2.
-//                                        S1 performs DAZ input masking, boundary and
-//                                         special-value classification (folding bypass
-//                                         results into the C datapath), hidden-bit
-//                                         extension, and leading-zero counting (LZC).
-//                                        S2 performs subnormal mantissa left-shifting,
-//                                         real exponent extraction, and anchored
-//                                         product exponent summation.
-//                                        Internal signals are exported as S1 and S2 interfaces:
-//                                        - For better performance, user can insert
-//                                          a pipeline slice between S1 and S2 interfaces.
-//                                        - For lower DFF usage or shorter latency,
-//                                          user can connect S1 and S2 interfaces
-//                                          name-by-name directly.
+// 1.0        O. Tsusaki    2026/12/15    Split Preproc into S1 (DAZ, classification,
+//                                        LZC) and S2 (subnormal shift, real exponent,
+//                                        exponent sum) with optional intra-stage
+//                                        slice ports.
+// 1.1        O. Tsusaki    2026/12/18    Support separate MUL/ACC precision widths
 //-------------------------------------------------------------------------
 // PURPOSE: Operand preprocessing unit (stage) for pipelined FMA
 //
 //-------------------------------------------------------------------------
 // PARAMETERS:
-// PARAMETER NAME  RANGE           DESCRIPTION             DEFAULT VALUE
-// EXPONENT_WIDTH  1-32            Exponent bit width      8
-// MANTISSA_WIDTH  1-128           Mantissa bit width      23
-// FP_ROUND_MODE   fp_round_mode_e Floating point rounding FP_ROUND_MODE_TIES_TO_EVEN
-//                                 mode
-// EN_DAZ_MODE     BOOL_FALSE/     Enable DAZ mode         BOOL_FALSE
-//                 BOOL_TRUE
+// PARAMETER NAME      RANGE           DESCRIPTION                 DEFAULT VALUE
+// MUL_EXPONENT_WIDTH  1-32            Multiplier exponent width   8
+// MUL_MANTISSA_WIDTH  1-128           Multiplier mantissa width   23
+// ACC_EXPONENT_WIDTH  1-32            Accumulator exponent width  8
+// ACC_MANTISSA_WIDTH  1-128           Accumulator mantissa width  23
+// FP_ROUND_MODE       fp_round_mode_e Floating point rounding     FP_ROUND_MODE_TIES_TO_EVEN
+//                                     mode
+// EN_DAZ_MODE         BOOL_FALSE/     Enable DAZ mode             BOOL_FALSE
+//                     BOOL_TRUE
 //-FHDR--------------------------------------------------------------------
 
 `include "hs_ifr_global.svh"
@@ -63,59 +55,66 @@ module hsf3_preproc
 import hsf3_typedef_pkg::*;
 import hs_ifr_misc_typedefs_pkg::*;
 #(
-    parameter int             EXPONENT_WIDTH = 8,
-    parameter int             MANTISSA_WIDTH = 23,
-    parameter fp_round_mode_e FP_ROUND_MODE  = FP_ROUND_MODE_TIES_TO_EVEN,
-    parameter bool_e          EN_DAZ_MODE    = BOOL_FALSE,
-    `LP_MODULE int OP_WIDTH       = 1 + EXPONENT_WIDTH + MANTISSA_WIDTH,
-    `LP_MODULE int LZC_WIDTH      = $clog2(MANTISSA_WIDTH + 1 + 1),
-    `LP_MODULE int REXP_WIDTH     = hs_math_basic_pkg::max(EXPONENT_WIDTH, LZC_WIDTH) + 1,
-    `LP_MODULE int REXP_SUM_WIDTH = REXP_WIDTH + 2
+    parameter int             MUL_EXPONENT_WIDTH = 8,
+    parameter int             MUL_MANTISSA_WIDTH = 23,
+    parameter int             ACC_EXPONENT_WIDTH = 8,
+    parameter int             ACC_MANTISSA_WIDTH = 23,
+    parameter fp_round_mode_e FP_ROUND_MODE      = FP_ROUND_MODE_TIES_TO_EVEN,
+    parameter bool_e          EN_DAZ_MODE        = BOOL_FALSE,
+    `LP_MODULE int MUL_OP_WIDTH   = hsf3_op_width(MUL_EXPONENT_WIDTH, MUL_MANTISSA_WIDTH),
+    `LP_MODULE int ACC_OP_WIDTH   = hsf3_op_width(ACC_EXPONENT_WIDTH, ACC_MANTISSA_WIDTH),
+    `LP_MODULE int MUL_LZC_WIDTH  = hsf3_lzc_width(MUL_MANTISSA_WIDTH),
+    `LP_MODULE int ACC_LZC_WIDTH  = hsf3_lzc_width(ACC_MANTISSA_WIDTH),
+    `LP_MODULE int REXP_ACC_WIDTH = hsf3_rexp_width(ACC_EXPONENT_WIDTH, ACC_MANTISSA_WIDTH),
+    `LP_MODULE int REXP_SUM_WIDTH = hsf3_rexp_sum_width(
+            MUL_EXPONENT_WIDTH, MUL_MANTISSA_WIDTH, ACC_EXPONENT_WIDTH, ACC_MANTISSA_WIDTH)
 )
 (
     // Input operands
-    input  logic        [OP_WIDTH - 1:0]       op_a_in,
-    input  logic        [OP_WIDTH - 1:0]       op_b_in,
-    input  logic        [OP_WIDTH - 1:0]       op_c_in,
+    input  logic        [MUL_OP_WIDTH - 1:0]       op_a_in,
+    input  logic        [MUL_OP_WIDTH - 1:0]       op_b_in,
+    input  logic        [ACC_OP_WIDTH - 1:0]       op_c_in,
 
     // S1 output
-    output logic        [MANTISSA_WIDTH:0]     s1_ext_mant_a_out,
-    output logic        [MANTISSA_WIDTH:0]     s1_ext_mant_b_out,
-    output logic        [MANTISSA_WIDTH:0]     s1_ext_mant_c_out,
-    output logic        [EXPONENT_WIDTH - 1:0] s1_exp_a_out,
-    output logic        [EXPONENT_WIDTH - 1:0] s1_exp_b_out,
-    output logic        [EXPONENT_WIDTH - 1:0] s1_exp_c_out,
-    output logic        [LZC_WIDTH - 1:0]      s1_lzc_a_out,
-    output logic        [LZC_WIDTH - 1:0]      s1_lzc_b_out,
-    output logic        [LZC_WIDTH - 1:0]      s1_lzc_c_out,
-    output preproc_s1_flags_s                  s1_flags_out,
+    output logic        [MUL_MANTISSA_WIDTH:0]     s1_ext_mant_a_out,
+    output logic        [MUL_MANTISSA_WIDTH:0]     s1_ext_mant_b_out,
+    output logic        [ACC_MANTISSA_WIDTH:0]     s1_ext_mant_c_out,
+    output logic        [MUL_EXPONENT_WIDTH - 1:0] s1_exp_a_out,
+    output logic        [MUL_EXPONENT_WIDTH - 1:0] s1_exp_b_out,
+    output logic        [ACC_EXPONENT_WIDTH - 1:0] s1_exp_c_out,
+    output logic        [MUL_LZC_WIDTH - 1:0]      s1_lzc_a_out,
+    output logic        [MUL_LZC_WIDTH - 1:0]      s1_lzc_b_out,
+    output logic        [ACC_LZC_WIDTH - 1:0]      s1_lzc_c_out,
+    output preproc_s1_flags_s                      s1_flags_out,
 
     // S2 input
-    input  logic        [MANTISSA_WIDTH:0]     s2_ext_mant_a_in,
-    input  logic        [MANTISSA_WIDTH:0]     s2_ext_mant_b_in,
-    input  logic        [MANTISSA_WIDTH:0]     s2_ext_mant_c_in,
-    input  logic        [EXPONENT_WIDTH - 1:0] s2_exp_a_in,
-    input  logic        [EXPONENT_WIDTH - 1:0] s2_exp_b_in,
-    input  logic        [EXPONENT_WIDTH - 1:0] s2_exp_c_in,
-    input  logic        [LZC_WIDTH - 1:0]      s2_lzc_a_in,
-    input  logic        [LZC_WIDTH - 1:0]      s2_lzc_b_in,
-    input  logic        [LZC_WIDTH - 1:0]      s2_lzc_c_in,
-    input  preproc_s1_flags_s                  s2_flags_in,
+    input  logic        [MUL_MANTISSA_WIDTH:0]     s2_ext_mant_a_in,
+    input  logic        [MUL_MANTISSA_WIDTH:0]     s2_ext_mant_b_in,
+    input  logic        [ACC_MANTISSA_WIDTH:0]     s2_ext_mant_c_in,
+    input  logic        [MUL_EXPONENT_WIDTH - 1:0] s2_exp_a_in,
+    input  logic        [MUL_EXPONENT_WIDTH - 1:0] s2_exp_b_in,
+    input  logic        [ACC_EXPONENT_WIDTH - 1:0] s2_exp_c_in,
+    input  logic        [MUL_LZC_WIDTH - 1:0]      s2_lzc_a_in,
+    input  logic        [MUL_LZC_WIDTH - 1:0]      s2_lzc_b_in,
+    input  logic        [ACC_LZC_WIDTH - 1:0]      s2_lzc_c_in,
+    input  preproc_s1_flags_s                      s2_flags_in,
 
     // Pre-normalized operands and exponents for MALU
-    output logic        [MANTISSA_WIDTH:0]     mant_a_out,
-    output logic        [MANTISSA_WIDTH:0]     mant_b_out,
-    output logic        [MANTISSA_WIDTH:0]     mant_c_out,
-    output logic signed [REXP_SUM_WIDTH - 1:0] prod_exp_out,
-    output logic signed [REXP_WIDTH - 1:0]     c_exp_or_pass_out,
-    output preproc_flags_s                     flags_out
+    output logic        [MUL_MANTISSA_WIDTH:0]     mant_a_out,
+    output logic        [MUL_MANTISSA_WIDTH:0]     mant_b_out,
+    output logic        [ACC_MANTISSA_WIDTH:0]     mant_c_out,
+    output logic signed [REXP_SUM_WIDTH - 1:0]     prod_exp_out,
+    output logic signed [REXP_ACC_WIDTH - 1:0]     c_exp_or_pass_out,
+    output preproc_flags_s                         flags_out
 );
 
 hsf3_preproc_s1 #(
-    .EXPONENT_WIDTH(EXPONENT_WIDTH),
-    .MANTISSA_WIDTH(MANTISSA_WIDTH),
-    .FP_ROUND_MODE (FP_ROUND_MODE ),
-    .EN_DAZ_MODE   (EN_DAZ_MODE   )
+    .MUL_EXPONENT_WIDTH(MUL_EXPONENT_WIDTH),
+    .MUL_MANTISSA_WIDTH(MUL_MANTISSA_WIDTH),
+    .ACC_EXPONENT_WIDTH(ACC_EXPONENT_WIDTH),
+    .ACC_MANTISSA_WIDTH(ACC_MANTISSA_WIDTH),
+    .FP_ROUND_MODE     (FP_ROUND_MODE     ),
+    .EN_DAZ_MODE       (EN_DAZ_MODE       )
 )
 preproc_s1_inst
 (
@@ -135,9 +134,11 @@ preproc_s1_inst
 );
 
 hsf3_preproc_s2 #(
-    .EXPONENT_WIDTH(EXPONENT_WIDTH),
-    .MANTISSA_WIDTH(MANTISSA_WIDTH),
-    .EN_DAZ_MODE   (EN_DAZ_MODE   )
+    .MUL_EXPONENT_WIDTH(MUL_EXPONENT_WIDTH),
+    .MUL_MANTISSA_WIDTH(MUL_MANTISSA_WIDTH),
+    .ACC_EXPONENT_WIDTH(ACC_EXPONENT_WIDTH),
+    .ACC_MANTISSA_WIDTH(ACC_MANTISSA_WIDTH),
+    .EN_DAZ_MODE       (EN_DAZ_MODE       )
 )
 preproc_s2_inst
 (

@@ -5,10 +5,8 @@
 [![Package Manager: FuseSoC](https://img.shields.io/badge/Package%20Manager-FuseSoC-success.svg)](https://github.com/olofk/fusesoc)
 [![CI Lint & Sim](https://github.com/hasu-ic-club/hsf3-fpfma-pipe/actions/workflows/ci-lint-sim-verilator.yml/badge.svg)](https://github.com/hasu-ic-club/hsf3-fpfma-pipe/actions/workflows/ci-lint-sim-verilator.yml)
 
-HSF3 is a pipelined parameterized ANY-precision floating point fused multiply-adder designed for high-performance computing applications.
-It can be configured to support various floating point formats by adjusting the parameters for exponent and mantissa widths.
-
-This IP is pipelined to achieve high throughput, making it suitable for applications requiring fast floating point arithmetic operations.
+HSF3 is a pipelined, parameterized floating-point fused multiply-adder (FMA).
+The exponent and mantissa widths of the multiplier and accumulator can be configured independently to support both same-precision and mixed-precision formats.
 
 ## Recent Updates
 See the [CHANGES](CHANGES.md) file for the full update log.
@@ -16,7 +14,7 @@ See the [CHANGES](CHANGES.md) file for the full update log.
 ## Features
 - Fully pipelined architecture with II = 1
 - Configurable 5 to 10-stage pipeline latency (`LATENCY`) with optional 5-bit manual slice override (`MANUAL_SLICE`)
-- Parameterized exponent and mantissa widths (`EXPONENT_WIDTH`: 1–32, `MANTISSA_WIDTH`: 1–128)
+- Independent multiplier and accumulator floating-point formats, supporting same-precision and mixed-precision FMA
 - Parameterized IEEE 754 rounding modes (`FP_ROUND_MODE`):
   - Round to Nearest, Ties to Even (`0`)
   - Round Toward Zero (`1`)
@@ -29,7 +27,7 @@ See the [CHANGES](CHANGES.md) file for the full update log.
 
 ## Performance
 
-Summary of baseline (`LATENCY = 5`) and peak-`fMax` configurations (`FP_ROUND_MODE = 0` RNE, `EN_LAST_CTRL_PIPE = 0`, `MANUAL_SLICE = 0`). See [EVALUATION_RESULT.md](EVALUATION_RESULT.md) for the configuration sweep across `FP32`, `BF16`, and `FP8 E4M3` (`LATENCY = 5..10`, `EN_DAZ_FTZ_MODE = 0/1`).
+Summary of baseline (`LATENCY = 5`) and peak-`fMax` configurations (`FP_ROUND_MODE = 0` RNE, `EN_LAST_CTRL_PIPE = 0`, `MANUAL_SLICE = 0`). See [EVALUATION_RESULT.md](EVALUATION_RESULT.md) for the full sweep across `FP32`, `BF16`, `FP8 E4M3`, `BF16×BF16+FP32`, and `FP8 E4M3×FP8 E4M3+BF16` (`LATENCY = 5..10`, `EN_DAZ_FTZ_MODE = 0/1`).
 
 ### FPGA
 Post-synthesis estimates from Synplify (`W-2024.09`) targeting Xilinx Kintex UltraScale+ `XCKU5P-FFVA676-1-E` (`disable_io_insertion = true`, [`eval_timing_constraint.sdc`](proj/constraints/fpga_eval/eval_timing_constraint.sdc)):
@@ -44,8 +42,12 @@ Post-synthesis estimates from Synplify (`W-2024.09`) targeting Xilinx Kintex Ult
 | BF16 RNE (DAZ/FTZ) | `1` | 9 cycles | 500 MHz | 1 | 394 (340) | 353 | 1 | 470.6 MHz |
 | FP8 E4M3 RNE (DAZ/FTZ) | `1` | 5 cycles | 500 MHz | 1 | 239 (212) | 120 | 1 | 465.7 MHz |
 | FP8 E4M3 RNE (DAZ/FTZ) | `1` | 7 cycles | 550 MHz | 1 | 220 (205) | 160 | 1 | 510.0 MHz |
+| BF16×BF16+FP32 RNE (DAZ/FTZ) | `1` | 5 cycles | 420 MHz | 1 | 847 (768) | 290 | 1 | 362.3 MHz |
+| BF16×BF16+FP32 RNE (DAZ/FTZ) | `1` | 10 cycles | 520 MHz | 1 | 781 (698) | 592 | 1 | 430.1 MHz |
+| FP8 E4M3×FP8 E4M3+BF16 RNE (DAZ/FTZ) | `1` | 5 cycles | 450 MHz | 1 | 374 (333) | 196 | 1 | 398.5 MHz |
+| FP8 E4M3×FP8 E4M3+BF16 RNE (DAZ/FTZ) | `1` | 10 cycles | 520 MHz | 1 | 358 (324) | 324 | 1 | 483.3 MHz |
 
-- Values in `LUTs` are shown as `unpacked (packed Total LUTs)` as reported by Synplify. At peak `fMax`, `FP32` (`2 DSP48E2`) is bounded by the `DSP48E2` cascade path (`P -> C`), while `BF16` and `FP8 E4M3` (`1 DSP48E2`) are bounded by the `DSP48E2.P -> AALU` path.
+- Values in `LUTs` are shown as `unpacked (packed Total LUTs)` as reported by Synplify. At peak `fMax`, `FP32` (`2 DSP48E2`) is bounded by the `DSP48E2` cascade path (`P -> C`), while the `1 DSP48E2` formats (`BF16`, `FP8 E4M3`, `BF16×BF16+FP32`, `FP8 E4M3×FP8 E4M3+BF16`) are bounded by the `DSP48E2.P -> AALU` path.
 
 ### ASIC
 Post-synthesis estimates from Synopsys Design Compiler (`O-2018.06-SP1`, `compile_ultra` at `LATENCY = 5`; `compile_ultra -retime` with `DC_RETIME_MODE = cmul` and `DC_GATE_CLOCK = 0` at `LATENCY = 6..10`) targeting the TSMC 16FFC standard cell library (`tcbn16ffcllbwp16p90`, `TT`, `0.8 V`, `85 °C`, CCS, `ZeroWireload`, `50 ps` setup uncertainty, `15%` I/O delay, [`eval_timing_constraint_16nm.sdc`](proj/constraints/asic_eval/tcbn16/eval_timing_constraint_16nm.sdc)):
@@ -60,13 +62,17 @@ Post-synthesis estimates from Synopsys Design Compiler (`O-2018.06-SP1`, `compil
 | BF16 RNE (DAZ/FTZ) | `1` | 7 cycles | 3.03 GHz | 1 | 1029.9 | 4.97 | 333 | 4.19 | 2.65 GHz |
 | FP8 E4M3 RNE (DAZ/FTZ) | `1` | 5 cycles | 3.57 GHz | 1 | 439.9 | 2.12 | 129 | 2.12 | 3.17 GHz |
 | FP8 E4M3 RNE (DAZ/FTZ) | `1` | 8 cycles | 4.00 GHz | 1 | 565.6 | 2.73 | 220 | 3.49 | 3.40 GHz |
+| BF16×BF16+FP32 RNE (DAZ/FTZ) | `1` | 5 cycles | 2.63 GHz | 1 | 1365.8 | 6.59 | 313 | 4.05 | 2.53 GHz |
+| BF16×BF16+FP32 RNE (DAZ/FTZ) | `1` | 10 cycles | 3.12 GHz | 1 | 1775.1 | 8.56 | 664 | 7.83 | 2.68 GHz |
+| FP8 E4M3×FP8 E4M3+BF16 RNE (DAZ/FTZ) | `1` | 5 cycles | 3.12 GHz | 1 | 658.3 | 3.17 | 176 | 2.46 | 3.03 GHz |
+| FP8 E4M3×FP8 E4M3+BF16 RNE (DAZ/FTZ) | `1` | 10 cycles | 3.70 GHz | 1 | 854.2 | 4.12 | 364 | 4.73 | 3.38 GHz |
 
 - Gate equivalents (`kGE`) are normalized to `ND2D1BWP16P90` (`0.20736 μm²`). `Est. Power` is evaluated at each row's constrained clock frequency with default switching activity, and `Est. fMax` includes `50 ps` setup clock uncertainty.
 
 ## Getting Started
 
 ### Environment Requirements
-This IP is organized with [FuseSoC](https://github.com/olofk/fusesoc) and verified using **Pytest + FuseSoC + Edalize + Cocotb 2.0** (requires Python `>= 3.10`).
+This IP is organized with [FuseSoC](https://github.com/olofk/fusesoc) and verified using `hasunosora-hdl-test-tools`.
 
 Install the Python environment with `uv` (recommended) or `pip`:
 
@@ -79,9 +85,9 @@ pip install -e .
 ```
 
 External EDA tools expected on `PATH`:
-- **Simulation**: `verilator` (default, `>= 5.x`), `xrun` (Cadence Xcelium), `vcs` (Synopsys VCS)
-- **Static Lint**: `slang`, `verilator`, `verible-verilog-lint` (missing linters are automatically skipped)
-- **Synthesis (optional)**: `synplify_premier_dp` (FPGA), `dc_shell-t` (ASIC, Synopsys Design Compiler)
+- Simulation: `verilator` (default, `>= 5.x`), `xrun` (Cadence Xcelium), `vcs` (Synopsys VCS)
+- Static lint: `slang`, `verilator`, `verible-verilog-lint` (missing linters are automatically skipped)
+- Synthesis (optional): `synplify_premier_dp` (FPGA), `dc_shell-t` (ASIC, Synopsys Design Compiler)
 
 ### RTL Infrastructure Dependencies
 This IP core depends on the [Hasunosora HDL Infrastructure Library](https://github.com/hasu-ic-club/hasunosora-hdl-infra).
@@ -114,6 +120,7 @@ uv run pytest -m sim -k "last_ctrl_pipe"
 uv run pytest -m sim -k "daz_ftz"
 uv run pytest -m sim -k "lat10"
 uv run pytest -m sim -k "slice"
+uv run pytest -m sim -k "mix_"
 
 # Switch simulator backend to Cadence Xcelium or Synopsys VCS
 uv run pytest -m sim --tool=xcelium -k "fp32_rne"
@@ -164,12 +171,14 @@ uv run fusesoc --config=fusesoc.conf run --target=lint hasunosora:arith:fpfma_pi
 # Standalone Cocotb simulation with Verilator
 PYTHONPATH=proj/tb:test \
   uv run fusesoc --config=fusesoc.conf run --target=sim hasunosora:arith:fpfma_pipe \
-  --tool=verilator --EXPONENT_WIDTH=8 --MANTISSA_WIDTH=23 --FP_ROUND_MODE=0 --EN_LAST_CTRL_PIPE=0 --EN_DAZ_FTZ_MODE=0 --LATENCY=5 --MANUAL_SLICE=0
+  --tool=verilator --MUL_EXPONENT_WIDTH=8 --MUL_MANTISSA_WIDTH=23 --ACC_EXPONENT_WIDTH=8 --ACC_MANTISSA_WIDTH=23 \
+  --FP_ROUND_MODE=0 --EN_LAST_CTRL_PIPE=0 --EN_DAZ_FTZ_MODE=0 --LATENCY=5 --MANUAL_SLICE=0
 
 # ASIC synthesis with Synopsys Design Compiler (provide your own .db standard cell library)
 uv run fusesoc --config=fusesoc.conf run --target=synth_dc \
   --build-root=build/dc_fp32_rne hasunosora:arith:fpfma_pipe \
-  --EXPONENT_WIDTH=8 --MANTISSA_WIDTH=23 --FP_ROUND_MODE=0 --EN_LAST_CTRL_PIPE=0 --EN_DAZ_FTZ_MODE=0 --LATENCY=5 --MANUAL_SLICE=0 \
+  --MUL_EXPONENT_WIDTH=8 --MUL_MANTISSA_WIDTH=23 --ACC_EXPONENT_WIDTH=8 --ACC_MANTISSA_WIDTH=23 \
+  --FP_ROUND_MODE=0 --EN_LAST_CTRL_PIPE=0 --EN_DAZ_FTZ_MODE=0 --LATENCY=5 --MANUAL_SLICE=0 \
   --target_library=/path/to/stdcell.db
 ```
 
@@ -179,8 +188,10 @@ For `synth_dc`, [`proj/scripts/dc/synth.tcl`](proj/scripts/dc/synth.tcl) also re
 
 | Parameter | Default | Description |
 | --- | --- | --- |
-| `EXPONENT_WIDTH` | `8` | Exponent bit width (1–32) |
-| `MANTISSA_WIDTH` | `23` | Mantissa bit width (1–128) |
+| `MUL_EXPONENT_WIDTH` | `8` | Multiplier (`op_a_in`, `op_b_in`) exponent bit width (1–32) |
+| `MUL_MANTISSA_WIDTH` | `23` | Multiplier (`op_a_in`, `op_b_in`) mantissa bit width (1–128) |
+| `ACC_EXPONENT_WIDTH` | `8` | Accumulator (`op_c_in`, `result_out`) exponent bit width (1–32) |
+| `ACC_MANTISSA_WIDTH` | `23` | Accumulator (`op_c_in`, `result_out`) mantissa bit width (1–128) |
 | `FP_ROUND_MODE` | `0` | `0`: RNE (ties to even), `1`: RTZ, `2`: RTP (+inf), `3`: RTN (-inf) |
 | `EN_LAST_CTRL_PIPE` | `0` | `0`: disabled, `1`: enable control-signal registers in the final pipeline stage |
 | `EN_DAZ_FTZ_MODE` | `0` | `0`: full IEEE 754 subnormal support, `1`: enable DAZ/FTZ mode |
@@ -189,21 +200,21 @@ For `synth_dc`, [`proj/scripts/dc/synth.tcl`](proj/scripts/dc/synth.tcl) also re
 
 ## Testing
 
-The regression manifest [`proj/tb/cases.yaml`](proj/tb/cases.yaml) covers **60 configurations**:
-- **9 formats × 4 rounding modes**: FP64 (`11:52`), FP32 (`8:23`), FP16 (`5:10`), BF16 (`8:7`), FP8 E4M3 (`4:3`), FP8 E5M2 (`5:2`), FP4 E2M1 (`2:1`), `E=1` edge (`1:3`), and `M=1` edge (`3:1`)
-- **Last-stage control pipe**: `fp32_rne_last_ctrl_pipe` (`EXPONENT_WIDTH=8`, `MANTISSA_WIDTH=23`, `FP_ROUND_MODE=0`, `EN_LAST_CTRL_PIPE=1`)
-- **DAZ/FTZ mode**: 12 cases (`EN_DAZ_FTZ_MODE=1`) covering FP32 (`8:23`) and FP4 E2M1 (`2:1`) across all 4 rounding modes, plus BF16 (`8:7`), `E=5, M=6`, and `E=1, M=3` edge cases
-- **Variable pipeline latency & manual slicing**: 11 cases covering FP32 across `LATENCY = 6..10`, 10-stage combinations with `EN_LAST_CTRL_PIPE=1`, `EN_DAZ_FTZ_MODE=1`, and exhaustive `fp4_e2m1`, plus 3 `MANUAL_SLICE` overrides (`1`, `16`, `5`)
+[`proj/tb/cases.yaml`](proj/tb/cases.yaml) defines multiple simulation configurations:
+- Same-precision formats across all 4 rounding modes: FP64, FP32, FP16, BF16, FP8 E4M3/E5M2, FP4 E2M1, and minimal `E=1` / `M=1` edge widths
+- Last-stage control pipeline (`EN_LAST_CTRL_PIPE=1`) and DAZ/FTZ mode (`EN_DAZ_FTZ_MODE=1`)
+- Variable latency (`LATENCY = 6..10`) and manual slice overrides (`MANUAL_SLICE`)
+- Mixed-precision FMA (`mix_*`, 41 cases): widening (`FP16+FP32`, `BF16+FP32`, `FP8+FP32/FP16/BF16`, `FP4+BF16`, `FP32+FP64`), narrowing and asymmetric (`FP16+BF16`, `BF16+FP16`, `FP32+FP16/BF16`), and exhaustive small-width combinations
 
-Each configuration runs the same 5 Cocotb tests in [`proj/tb/cocotb_hsf3_fpfma_pipe.py`](proj/tb/cocotb_hsf3_fpfma_pipe.py) against the arbitrary-precision Python reference model [`proj/tb/floating_point.py`](proj/tb/floating_point.py):
+Each configuration runs the 5 Cocotb tests in [`proj/tb/cocotb_hsf3_fpfma_pipe.py`](proj/tb/cocotb_hsf3_fpfma_pipe.py) against the arbitrary-precision Python reference model [`proj/tb/floating_point.py`](proj/tb/floating_point.py):
 
 | Test Function | Description |
 | --- | --- |
 | `directed_extremes` | Checks signed zeros, NaNs, infinities, subnormal boundaries, exact cancellation, overflow rescue, rounding midpoints, and alignment shift-jam boundaries. |
-| `random_binary` | Generates uniform random operand bit patterns across the entire encoding space, including special values. |
-| `random_finite` | Generates finite operands biased toward boundary exponents, near-cancellation, and alignment boundaries, with input gaps (`0.85`) and output backpressure (`0.70`). |
-| `exhaustive_small_width` | Checks every ordered triple of operand encodings for small formats up to `exhaustive_bits` total width (default `5` bits, covering `fp4_e2m1`, `e1m3`, and `e3m1`). |
-| `flow_control` | Verifies exact pipeline latency and II = 1 streaming, stall stability and full-capacity buffering under output backpressure (accounting for `EN_LAST_CTRL_PIPE`), and mid-flight reset flushing. |
+| `random_binary` | Generates uniform random operand bit patterns across the full encoding space, including special values. |
+| `random_finite` | Generates finite operands biased toward boundary exponents, near-cancellation, and alignment boundaries, with random input bubbles and output backpressure. |
+| `exhaustive_small_width` | Checks all operand bit triples when total operand width is within `3 * exhaustive_bits` (default `15` bits), covering small same-precision and mixed-precision formats. |
+| `flow_control` | Verifies pipeline latency, II = 1 streaming, stall stability and buffering under output backpressure, and mid-flight reset flushing. |
 
 Stimulus profiles (`quick`: 200 random vectors, `default`: 2000, `long`: 100000), `seed`, `reset_cycles`, `clk_period_ns`, `exhaustive_bits`, `max_stall_cycles`, and `min_drain_cycles` are configured in [`test/sim_config.yaml`](test/sim_config.yaml).
 

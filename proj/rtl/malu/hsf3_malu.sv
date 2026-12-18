@@ -12,8 +12,8 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 2.0
-// VERSION DESCRIPTION: Introduce multi-stage MALU architecture
+// RELEASE VERSION: 2.1
+// VERSION DESCRIPTION: Support mixed MUL/ACC precision
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
@@ -38,14 +38,17 @@
 //                                        - For lower DFF usage, or short latency,
 //                                          user can connect S1 and S2 interface
 //                                          name-by-name directly.
+// 2.1        O. Tsusaki    2026/12/18    Support separate MUL/ACC precision widths
 //-------------------------------------------------------------------------
 // PURPOSE: Multiplier arithmetic logic unit (stage) for pipelined FMA
 //
 //-------------------------------------------------------------------------
 // PARAMETERS:
-// PARAMETER NAME  RANGE           DESCRIPTION             DEFAULT VALUE
-// EXPONENT_WIDTH  1-32            Exponent bit width      8
-// MANTISSA_WIDTH  1-128           Mantissa bit width      23
+// PARAMETER NAME      RANGE   DESCRIPTION                 DEFAULT VALUE
+// MUL_EXPONENT_WIDTH  1-32    Multiplier exponent width   8
+// MUL_MANTISSA_WIDTH  1-128   Multiplier mantissa width   23
+// ACC_EXPONENT_WIDTH  1-32    Accumulator exponent width  8
+// ACC_MANTISSA_WIDTH  1-128   Accumulator mantissa width  23
 //-FHDR--------------------------------------------------------------------
 
 `include "hs_ifr_global.svh"
@@ -61,40 +64,39 @@
 module hsf3_malu
 import hsf3_typedef_pkg::*;
 #(
-    parameter int             EXPONENT_WIDTH = 8,
-    parameter int             MANTISSA_WIDTH = 23,
-    `LP_MODULE int LZC_WIDTH        = $clog2(MANTISSA_WIDTH + 1 + 1),
-    `LP_MODULE int REXP_WIDTH       = hs_math_basic_pkg::max(EXPONENT_WIDTH, LZC_WIDTH) + 1,
-    `LP_MODULE int REXP_SUM_WIDTH   = REXP_WIDTH + 2,
-    `LP_MODULE int FULL_PROD_WIDTH  = MANTISSA_WIDTH * 2 + 2,
-    `LP_MODULE int PROD_GUARD_PAD   = (MANTISSA_WIDTH == 1) ? 1 : 0,   // Only needed when M = 1
-    `LP_MODULE int ADD_LOW_WIDTH    = FULL_PROD_WIDTH + PROD_GUARD_PAD,
-    `LP_MODULE int ADD_HIGH_WIDTH   = MANTISSA_WIDTH + 3,
-    `LP_MODULE int ALIGNED_WIDTH    = ADD_LOW_WIDTH + ADD_HIGH_WIDTH,
-    `LP_MODULE int C_SHIFT_WIDTH    = ALIGNED_WIDTH + 1,
-    `LP_MODULE int SFT_AMT_WIDTH    = $clog2(C_SHIFT_WIDTH + 1)
+    parameter int             MUL_EXPONENT_WIDTH = 8,
+    parameter int             MUL_MANTISSA_WIDTH = 23,
+    parameter int             ACC_EXPONENT_WIDTH = 8,
+    parameter int             ACC_MANTISSA_WIDTH = 23,
+    `LP_MODULE int REXP_ACC_WIDTH  = hsf3_rexp_width(ACC_EXPONENT_WIDTH, ACC_MANTISSA_WIDTH),
+    `LP_MODULE int REXP_SUM_WIDTH  = hsf3_rexp_sum_width(
+            MUL_EXPONENT_WIDTH, MUL_MANTISSA_WIDTH, ACC_EXPONENT_WIDTH, ACC_MANTISSA_WIDTH),
+    `LP_MODULE int FULL_PROD_WIDTH = hsf3_full_prod_width(MUL_MANTISSA_WIDTH),
+    `LP_MODULE int ALIGNED_WIDTH   = hsf3_aligned_width(MUL_MANTISSA_WIDTH, ACC_MANTISSA_WIDTH),
+    `LP_MODULE int C_SHIFT_WIDTH   = ALIGNED_WIDTH + 1,
+    `LP_MODULE int SFT_AMT_WIDTH   = $clog2(C_SHIFT_WIDTH + 1)
 )
 (
     // Input from previous stage
-    input  logic                  [MANTISSA_WIDTH:0]        mant_a_in,
-    input  logic                  [MANTISSA_WIDTH:0]        mant_b_in,
-    input  logic                  [MANTISSA_WIDTH:0]        mant_c_in,
+    input  logic                  [MUL_MANTISSA_WIDTH:0]    mant_a_in,
+    input  logic                  [MUL_MANTISSA_WIDTH:0]    mant_b_in,
+    input  logic                  [ACC_MANTISSA_WIDTH:0]    mant_c_in,
     input  logic           signed [REXP_SUM_WIDTH - 1:0]    prod_exp_in,
-    input  logic           signed [REXP_WIDTH - 1:0]        c_exp_or_pass_in,
+    input  logic           signed [REXP_ACC_WIDTH - 1:0]    c_exp_or_pass_in,
     input  preproc_flags_s                                  flags_in,
 
     // S1 output
-    output logic                  [MANTISSA_WIDTH:0]        s1_mant_a_out,
-    output logic                  [MANTISSA_WIDTH:0]        s1_mant_b_out,
-    output logic                  [MANTISSA_WIDTH:0]        s1_mant_c_out,
+    output logic                  [MUL_MANTISSA_WIDTH:0]    s1_mant_a_out,
+    output logic                  [MUL_MANTISSA_WIDTH:0]    s1_mant_b_out,
+    output logic                  [ACC_MANTISSA_WIDTH:0]    s1_mant_c_out,
     output logic                  [SFT_AMT_WIDTH - 1:0]     s1_c_sft_amt_out,
     output logic           signed [REXP_SUM_WIDTH - 1:0]    s1_exp_base_out,
     output malu_s1_flags_s                                  s1_flags_out,
 
     // S2 input
-    input  logic                  [MANTISSA_WIDTH:0]        s2_mant_a_in,
-    input  logic                  [MANTISSA_WIDTH:0]        s2_mant_b_in,
-    input  logic                  [MANTISSA_WIDTH:0]        s2_mant_c_in,
+    input  logic                  [MUL_MANTISSA_WIDTH:0]    s2_mant_a_in,
+    input  logic                  [MUL_MANTISSA_WIDTH:0]    s2_mant_b_in,
+    input  logic                  [ACC_MANTISSA_WIDTH:0]    s2_mant_c_in,
     input  logic                  [SFT_AMT_WIDTH - 1:0]     s2_c_sft_amt_in,
     input  logic           signed [REXP_SUM_WIDTH - 1:0]    s2_exp_base_in,
     input  malu_s1_flags_s                                  s2_flags_in,
@@ -114,7 +116,7 @@ end : pass_a_b_mant
 
 // Core multiplier for A and B's mantissa
 hsf3_cmul #(
-    .DATA_WIDTH(MANTISSA_WIDTH + 1)
+    .DATA_WIDTH(MUL_MANTISSA_WIDTH + 1)
 )
 cmul_inst
 (
@@ -125,8 +127,10 @@ cmul_inst
 
 // Sideband logic S1
 hsf3_malu_s1 #(
-    .EXPONENT_WIDTH(EXPONENT_WIDTH),
-    .MANTISSA_WIDTH(MANTISSA_WIDTH)
+    .MUL_EXPONENT_WIDTH(MUL_EXPONENT_WIDTH),
+    .MUL_MANTISSA_WIDTH(MUL_MANTISSA_WIDTH),
+    .ACC_EXPONENT_WIDTH(ACC_EXPONENT_WIDTH),
+    .ACC_MANTISSA_WIDTH(ACC_MANTISSA_WIDTH)
 )
 malu_s1_inst
 (
@@ -142,8 +146,10 @@ malu_s1_inst
 
 // Sideband logic S2
 hsf3_malu_s2 #(
-    .EXPONENT_WIDTH(EXPONENT_WIDTH),
-    .MANTISSA_WIDTH(MANTISSA_WIDTH)
+    .MUL_EXPONENT_WIDTH(MUL_EXPONENT_WIDTH),
+    .MUL_MANTISSA_WIDTH(MUL_MANTISSA_WIDTH),
+    .ACC_EXPONENT_WIDTH(ACC_EXPONENT_WIDTH),
+    .ACC_MANTISSA_WIDTH(ACC_MANTISSA_WIDTH)
 )
 malu_s2_inst
 (

@@ -12,8 +12,8 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 1.0
-// VERSION DESCRIPTION: Introduce multi-stage Renorm architecture
+// RELEASE VERSION: 1.1
+// VERSION DESCRIPTION: Support mixed MUL/ACC precision
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
@@ -28,30 +28,23 @@
 //                                        - Use lead valid flag (from coarse shifter)
 //                                          to determine exact zero flag
 // 0.5        O. Tsusaki    2026/12/13    Add support to FTZ mode
-// 1.0        O. Tsusaki    2026/12/15    Introduce multi-stage Renorm architecture.
-//                                        We divided the Renorm into 2 stages, S1 and S2.
-//                                        S1 performs leading-one detection, exponent limit
-//                                         evaluation, and coarse window control selection
-//                                         (group index, fine offset, and empty flag).
-//                                        S2 extracts the coarse window and sticky bit via
-//                                         a 2-level bank mux, computes the normalized
-//                                         exponent, and handles bypass output selection.
-//                                        Internal signals are exported as S1 and S2 interfaces:
-//                                        - For better performance, user can insert
-//                                          a pipeline slice between S1 and S2 interfaces.
-//                                        - For lower DFF usage or shorter latency,
-//                                          user can connect S1 and S2 interfaces
-//                                          name-by-name directly.
+// 1.0        O. Tsusaki    2026/12/15    Split Renorm into S1 (leading-one and
+//                                        window control) and S2 (2-level bank mux,
+//                                        exponent norm, bypass) with optional
+//                                        intra-stage slice ports.
+// 1.1        O. Tsusaki    2026/12/18    Support separate MUL/ACC precision widths
 //-------------------------------------------------------------------------
 // PURPOSE: Result renormalization unit (stage) for pipelined FMA
 //
 //-------------------------------------------------------------------------
 // PARAMETERS:
-// PARAMETER NAME  RANGE           DESCRIPTION             DEFAULT VALUE
-// EXPONENT_WIDTH  1-32            Exponent bit width      8
-// MANTISSA_WIDTH  1-128           Mantissa bit width      23
-// EN_FTZ_MODE     BOOL_FALSE/     Enable FTZ mode         BOOL_FALSE
-//                 BOOL_TRUE
+// PARAMETER NAME      RANGE       DESCRIPTION                 DEFAULT VALUE
+// MUL_EXPONENT_WIDTH  1-32        Multiplier exponent width   8
+// MUL_MANTISSA_WIDTH  1-128       Multiplier mantissa width   23
+// ACC_EXPONENT_WIDTH  1-32        Accumulator exponent width  8
+// ACC_MANTISSA_WIDTH  1-128       Accumulator mantissa width  23
+// EN_FTZ_MODE         BOOL_FALSE/ Enable FTZ mode             BOOL_FALSE
+//                     BOOL_TRUE
 //-FHDR--------------------------------------------------------------------
 
 `include "hs_ifr_global.svh"
@@ -67,22 +60,18 @@ module hsf3_renorm
 import hsf3_typedef_pkg::*;
 import hs_ifr_misc_typedefs_pkg::*;
 #(
-    parameter int             EXPONENT_WIDTH = 8,
-    parameter int             MANTISSA_WIDTH = 23,
-    parameter bool_e          EN_FTZ_MODE    = BOOL_FALSE,
-    `LP_MODULE int LZC_WIDTH           = $clog2(MANTISSA_WIDTH + 1 + 1),
-    `LP_MODULE int REXP_WIDTH          = hs_math_basic_pkg::max(EXPONENT_WIDTH, LZC_WIDTH) + 1,
-    `LP_MODULE int REXP_SUM_WIDTH      = REXP_WIDTH + 2,
-    `LP_MODULE int FULL_PROD_WIDTH     = MANTISSA_WIDTH * 2 + 2,
-    `LP_MODULE int PROD_GUARD_PAD      = (MANTISSA_WIDTH == 1) ? 1 : 0,   // Only needed when M = 1
-    `LP_MODULE int ADD_LOW_WIDTH       = FULL_PROD_WIDTH + PROD_GUARD_PAD,
-    `LP_MODULE int ADD_HIGH_WIDTH      = MANTISSA_WIDTH + 3,
-    `LP_MODULE int ALIGNED_WIDTH       = ADD_LOW_WIDTH + ADD_HIGH_WIDTH,
-    `LP_MODULE int SUM_WIDTH           = ALIGNED_WIDTH + 1,
-    `LP_MODULE int EXT_MANT_WIDTH      = MANTISSA_WIDTH + 1,
+    parameter int             MUL_EXPONENT_WIDTH = 8,
+    parameter int             MUL_MANTISSA_WIDTH = 23,
+    parameter int             ACC_EXPONENT_WIDTH = 8,
+    parameter int             ACC_MANTISSA_WIDTH = 23,
+    parameter bool_e          EN_FTZ_MODE        = BOOL_FALSE,
+    `LP_MODULE int REXP_SUM_WIDTH      = hsf3_rexp_sum_width(
+            MUL_EXPONENT_WIDTH, MUL_MANTISSA_WIDTH, ACC_EXPONENT_WIDTH, ACC_MANTISSA_WIDTH),
+    `LP_MODULE int SUM_WIDTH           = hsf3_sum_width(MUL_MANTISSA_WIDTH, ACC_MANTISSA_WIDTH),
+    `LP_MODULE int EXT_MANT_WIDTH      = ACC_MANTISSA_WIDTH + 1,
     `LP_MODULE int WINDOW_WIDTH        = EXT_MANT_WIDTH + RENORM_WIN_EXT_BITS,
     `LP_MODULE int GROUP_SIZE          = 1 << RENORM_FINE_OFF_W,
-    `LP_MODULE int PAD_LOW             = MANTISSA_WIDTH + 2,
+    `LP_MODULE int PAD_LOW             = ACC_MANTISSA_WIDTH + 2,
     `LP_MODULE int VALID_WINDOW_COUNT  = (EN_FTZ_MODE == BOOL_TRUE) ? SUM_WIDTH : (SUM_WIDTH + PAD_LOW),
     `LP_MODULE int GROUP_COUNT         = (VALID_WINDOW_COUNT + GROUP_SIZE - 1) / GROUP_SIZE,
     // The bank size is a power of two so the group index can be split into two fields.
@@ -122,9 +111,11 @@ import hs_ifr_misc_typedefs_pkg::*;
 );
 
 hsf3_renorm_s1 #(
-    .EXPONENT_WIDTH(EXPONENT_WIDTH),
-    .MANTISSA_WIDTH(MANTISSA_WIDTH),
-    .EN_FTZ_MODE   (EN_FTZ_MODE   )
+    .MUL_EXPONENT_WIDTH(MUL_EXPONENT_WIDTH),
+    .MUL_MANTISSA_WIDTH(MUL_MANTISSA_WIDTH),
+    .ACC_EXPONENT_WIDTH(ACC_EXPONENT_WIDTH),
+    .ACC_MANTISSA_WIDTH(ACC_MANTISSA_WIDTH),
+    .EN_FTZ_MODE       (EN_FTZ_MODE       )
 )
 renorm_s1_inst
 (
@@ -140,9 +131,11 @@ renorm_s1_inst
 );
 
 hsf3_renorm_s2 #(
-    .EXPONENT_WIDTH(EXPONENT_WIDTH),
-    .MANTISSA_WIDTH(MANTISSA_WIDTH),
-    .EN_FTZ_MODE   (EN_FTZ_MODE   )
+    .MUL_EXPONENT_WIDTH(MUL_EXPONENT_WIDTH),
+    .MUL_MANTISSA_WIDTH(MUL_MANTISSA_WIDTH),
+    .ACC_EXPONENT_WIDTH(ACC_EXPONENT_WIDTH),
+    .ACC_MANTISSA_WIDTH(ACC_MANTISSA_WIDTH),
+    .EN_FTZ_MODE       (EN_FTZ_MODE       )
 )
 renorm_s2_inst
 (

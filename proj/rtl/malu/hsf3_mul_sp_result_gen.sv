@@ -19,7 +19,7 @@
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
 // 0.1        O. Tsusaki    2026/11/23    First Edition
 //-------------------------------------------------------------------------
-// PURPOSE: Specifal result generator for NaN/infinity/zero values of multiplier
+// PURPOSE: Special result generator for NaN/infinity/zero values of multiplier
 //          Sideband for denorm numbers and result sign
 //
 //-------------------------------------------------------------------------
@@ -38,7 +38,7 @@
 `default_nettype wire
 `endif
 
-// Specifal result generator for NaN/infinity/zero values of multiplier
+// Special result generator for NaN/infinity/zero values of multiplier
 module hsf3_mul_sp_result_gen
 #(
     parameter int EXPONENT_WIDTH = 8,

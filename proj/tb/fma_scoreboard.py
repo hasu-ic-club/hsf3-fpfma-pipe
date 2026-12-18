@@ -30,13 +30,26 @@ from fma_transactions import FmaInput, FmaOutput
 
 
 class FmaScoreboard:
-    def __init__(self, exponent_width: int, mantissa_width: int, predictor, context: str = ""):
+    def __init__(
+        self,
+        mul_exponent_width: int,
+        mul_mantissa_width: int,
+        acc_exponent_width: int,
+        acc_mantissa_width: int,
+        predictor,
+        context: str = "",
+    ):
         assert predictor is not None, "FmaScoreboard requires a predictor"
-        width = 1 + exponent_width + mantissa_width
-        self.hex_digits = (width + 3) // 4
-        self.magnitude_mask = (1 << (width - 1)) - 1
-        self.min_normal = 1 << mantissa_width
-        self.inf_mag = ((1 << exponent_width) - 1) << mantissa_width
+        mul_width = 1 + mul_exponent_width + mul_mantissa_width
+        acc_width = 1 + acc_exponent_width + acc_mantissa_width
+        self.mul_hex_digits = (mul_width + 3) // 4
+        self.acc_hex_digits = (acc_width + 3) // 4
+        self.mul_magnitude_mask = (1 << (mul_width - 1)) - 1
+        self.mul_min_normal = 1 << mul_mantissa_width
+        self.mul_inf_mag = ((1 << mul_exponent_width) - 1) << mul_mantissa_width
+        self.acc_magnitude_mask = (1 << (acc_width - 1)) - 1
+        self.acc_min_normal = 1 << acc_mantissa_width
+        self.acc_inf_mag = ((1 << acc_exponent_width) - 1) << acc_mantissa_width
         self.predictor = predictor
         self.context = context
         self.expected_queue: deque[tuple[FmaInput, int]] = deque()
@@ -61,27 +74,42 @@ class FmaScoreboard:
             f"{self.context}: unexpected output at cycle {cycle}: {actual.as_tuple()}"
         )
         inputs, bits = self.expected_queue.popleft()
-        category = self._classify(bits)
+        category = self._classify_acc(bits)
         nan, inf = int(category == "nan"), int(category == "inf")
         expected = (bits, nan, inf, nan | inf)
         actual_bits = actual.as_tuple()
         assert actual_bits == expected, (
             f"{self.context} transaction={self.checked + 1} cycle={cycle}: "
-            f"{self._hex(inputs.op_a)} * {self._hex(inputs.op_b)} + {self._hex(inputs.op_c)} "
-            f"got {self._hex(actual.result)} flags={actual_bits[1:]} "
-            f"expected {self._hex(bits)} flags={expected[1:]} (NaN, Inf, exception)"
+            f"{self._hex_mul(inputs.op_a)} * {self._hex_mul(inputs.op_b)} "
+            f"+ {self._hex_acc(inputs.op_c)} "
+            f"got {self._hex_acc(actual.result)} flags={actual_bits[1:]} "
+            f"expected {self._hex_acc(bits)} flags={expected[1:]} (NaN, Inf, exception)"
         )
-        classes = tuple(self._classify(operand) for operand in inputs.as_tuple())
+        classes = (
+            self._classify_mul(inputs.op_a),
+            self._classify_mul(inputs.op_b),
+            self._classify_acc(inputs.op_c),
+        )
         self.coverage[(*classes, category)] += 1
         self.checked += 1
 
-    def _classify(self, bits: int) -> str:
-        magnitude = bits & self.magnitude_mask
-        if magnitude >= self.inf_mag:
-            return "nan" if magnitude > self.inf_mag else "inf"
-        if magnitude < self.min_normal:
+    def _classify_mul(self, bits: int) -> str:
+        return self._classify(bits, self.mul_magnitude_mask, self.mul_min_normal, self.mul_inf_mag)
+
+    def _classify_acc(self, bits: int) -> str:
+        return self._classify(bits, self.acc_magnitude_mask, self.acc_min_normal, self.acc_inf_mag)
+
+    @staticmethod
+    def _classify(bits: int, magnitude_mask: int, min_normal: int, inf_mag: int) -> str:
+        magnitude = bits & magnitude_mask
+        if magnitude >= inf_mag:
+            return "nan" if magnitude > inf_mag else "inf"
+        if magnitude < min_normal:
             return "subnormal" if magnitude else "zero"
         return "normal"
 
-    def _hex(self, bits: int) -> str:
-        return f"0x{bits:0{self.hex_digits}X}"
+    def _hex_mul(self, bits: int) -> str:
+        return f"0x{bits:0{self.mul_hex_digits}X}"
+
+    def _hex_acc(self, bits: int) -> str:
+        return f"0x{bits:0{self.acc_hex_digits}X}"

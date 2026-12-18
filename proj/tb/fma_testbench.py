@@ -38,8 +38,10 @@ class FmaTestbench:
         self,
         duv,
         *,
-        exponent_width: int,
-        mantissa_width: int,
+        mul_exponent_width: int,
+        mul_mantissa_width: int,
+        acc_exponent_width: int,
+        acc_mantissa_width: int,
         pipeline_latency: int,
         predictor,
         source_rng: random.Random,
@@ -54,11 +56,22 @@ class FmaTestbench:
         self.pipeline_latency = pipeline_latency
         self.max_stall_cycles = max_stall_cycles
         self.min_drain_cycles = min_drain_cycles
-        self.context = context or f"E={exponent_width} M={mantissa_width}"
+        self.context = (
+            context
+            or f"MUL=E{mul_exponent_width}M{mul_mantissa_width} "
+            f"ACC=E{acc_exponent_width}M{acc_mantissa_width}"
+        )
         self.source_rng = source_rng
         self.sink_rng = sink_rng
         self.agent = FmaAgent(duv, self.context)
-        self.scoreboard = FmaScoreboard(exponent_width, mantissa_width, predictor, self.context)
+        self.scoreboard = FmaScoreboard(
+            mul_exponent_width,
+            mul_mantissa_width,
+            acc_exponent_width,
+            acc_mantissa_width,
+            predictor,
+            self.context,
+        )
         self._reset_counts()
 
     def _reset_counts(self) -> None:

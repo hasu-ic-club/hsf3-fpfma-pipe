@@ -12,12 +12,13 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 0.1
-// VERSION DESCRIPTION: First edition
+// RELEASE VERSION: 0.2
+// VERSION DESCRIPTION: Support mixed MUL/ACC precision
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
 // 0.1        O. Tsusaki    2026/12/15    First Edition
+// 0.2        O. Tsusaki    2026/12/18    Support separate MUL/ACC precision widths
 //-------------------------------------------------------------------------
 // PURPOSE: Part (stage) II of result renormalization unit (Renorm)
 //          for pipelined FMA.
@@ -25,11 +26,13 @@
 //          and calculate the normalized exponent.
 //-------------------------------------------------------------------------
 // PARAMETERS:
-// PARAMETER NAME  RANGE           DESCRIPTION             DEFAULT VALUE
-// EXPONENT_WIDTH  1-32            Exponent bit width      8
-// MANTISSA_WIDTH  1-128           Mantissa bit width      23
-// EN_FTZ_MODE     BOOL_FALSE/     Enable FTZ mode         BOOL_FALSE
-//                 BOOL_TRUE
+// PARAMETER NAME      RANGE       DESCRIPTION                 DEFAULT VALUE
+// MUL_EXPONENT_WIDTH  1-32        Multiplier exponent width   8
+// MUL_MANTISSA_WIDTH  1-128       Multiplier mantissa width   23
+// ACC_EXPONENT_WIDTH  1-32        Accumulator exponent width  8
+// ACC_MANTISSA_WIDTH  1-128       Accumulator mantissa width  23
+// EN_FTZ_MODE         BOOL_FALSE/ Enable FTZ mode             BOOL_FALSE
+//                     BOOL_TRUE
 //-FHDR--------------------------------------------------------------------
 
 `include "hs_ifr_global.svh"
@@ -46,22 +49,18 @@ module hsf3_renorm_s2
 import hsf3_typedef_pkg::*;
 import hs_ifr_misc_typedefs_pkg::*;
 #(
-    parameter int             EXPONENT_WIDTH = 8,
-    parameter int             MANTISSA_WIDTH = 23,
-    parameter bool_e          EN_FTZ_MODE    = BOOL_FALSE,
-    `LP_MODULE int LZC_WIDTH           = $clog2(MANTISSA_WIDTH + 1 + 1),
-    `LP_MODULE int REXP_WIDTH          = hs_math_basic_pkg::max(EXPONENT_WIDTH, LZC_WIDTH) + 1,
-    `LP_MODULE int REXP_SUM_WIDTH      = REXP_WIDTH + 2,
-    `LP_MODULE int FULL_PROD_WIDTH     = MANTISSA_WIDTH * 2 + 2,
-    `LP_MODULE int PROD_GUARD_PAD      = (MANTISSA_WIDTH == 1) ? 1 : 0,   // Only needed when M = 1
-    `LP_MODULE int ADD_LOW_WIDTH       = FULL_PROD_WIDTH + PROD_GUARD_PAD,
-    `LP_MODULE int ADD_HIGH_WIDTH      = MANTISSA_WIDTH + 3,
-    `LP_MODULE int ALIGNED_WIDTH       = ADD_LOW_WIDTH + ADD_HIGH_WIDTH,
-    `LP_MODULE int SUM_WIDTH           = ALIGNED_WIDTH + 1,
-    `LP_MODULE int EXT_MANT_WIDTH      = MANTISSA_WIDTH + 1,
+    parameter int             MUL_EXPONENT_WIDTH = 8,
+    parameter int             MUL_MANTISSA_WIDTH = 23,
+    parameter int             ACC_EXPONENT_WIDTH = 8,
+    parameter int             ACC_MANTISSA_WIDTH = 23,
+    parameter bool_e          EN_FTZ_MODE        = BOOL_FALSE,
+    `LP_MODULE int REXP_SUM_WIDTH      = hsf3_rexp_sum_width(
+        MUL_EXPONENT_WIDTH, MUL_MANTISSA_WIDTH, ACC_EXPONENT_WIDTH, ACC_MANTISSA_WIDTH),
+    `LP_MODULE int SUM_WIDTH           = hsf3_sum_width(MUL_MANTISSA_WIDTH, ACC_MANTISSA_WIDTH),
+    `LP_MODULE int EXT_MANT_WIDTH      = ACC_MANTISSA_WIDTH + 1,
     `LP_MODULE int WINDOW_WIDTH        = EXT_MANT_WIDTH + RENORM_WIN_EXT_BITS,
     `LP_MODULE int GROUP_SIZE          = 1 << RENORM_FINE_OFF_W,
-    `LP_MODULE int PAD_LOW             = MANTISSA_WIDTH + 2,
+    `LP_MODULE int PAD_LOW             = ACC_MANTISSA_WIDTH + 2,
     `LP_MODULE int VALID_WINDOW_COUNT  = (EN_FTZ_MODE == BOOL_TRUE) ? SUM_WIDTH : (SUM_WIDTH + PAD_LOW),
     `LP_MODULE int GROUP_COUNT         = (VALID_WINDOW_COUNT + GROUP_SIZE - 1) / GROUP_SIZE,
     // The bank size is a power of two so the group index can be split into two fields.
@@ -224,7 +223,13 @@ if (EN_FTZ_MODE == BOOL_FALSE) begin : g_prec_exp_round
         prod_rexp_t'(exp_norm[REXP_SUM_WIDTH - 1:0]);
 end : g_prec_exp_round
 else begin : g_ftz_exp_round
+    // For linter
+    logic _unused_ok;
+
     assign exp_rnd_calc      = prod_rexp_t'(exp_norm[REXP_SUM_WIDTH - 1:0]);
+
+    // For linter
+    assign _unused_ok        = &{1'b0, exp_norm[RENORM_CALC_WIDTH - 1]};
 end : g_ftz_exp_round
 `GENERATE_END
 
@@ -233,7 +238,7 @@ always_comb begin : out_mux
     if (flags_in.result_pass) begin
         // Place the bypass mantissa and zero G/R at fine offset zero.
         coarse_window_out = renorm_window_t'(
-            {1'b1, mant_sum_in[MANTISSA_WIDTH - 1:0], 2'b00});
+            {1'b1, mant_sum_in[ACC_MANTISSA_WIDTH - 1:0], 2'b00});
         fine_offset_out   = '0;
         coarse_sticky_out = 1'b0;
         exp_rnd_out       = exp_base_in;

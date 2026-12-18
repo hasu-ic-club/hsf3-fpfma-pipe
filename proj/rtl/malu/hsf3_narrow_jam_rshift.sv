@@ -72,8 +72,7 @@ localparam     int SHIFT_LIMIT_WIDTH                   = $clog2(OUT_DATA_WIDTH +
 localparam     int LOW_SHIFT_WIDTH                     = (SFT_AMOUNT_WIDTH < SHIFT_LIMIT_WIDTH) ? SFT_AMOUNT_WIDTH : SHIFT_LIMIT_WIDTH;
 localparam     int SFT_BIT_WIDTH                       = $clog2(RADIX);
 
-// For radix-4 with an odd shift width, fold the trailing single bit into the final stage
-// to avoid an extra full-width mux level while keeping <= 3 active candidates per output bit.
+// Fold trailing odd shift bit into the last radix-4 stage to avoid an extra mux level.
 localparam     bit FOLD_FINAL_RADIX4_BIT               = (SFT_BIT_WIDTH == 2) &&
     (LOW_SHIFT_WIDTH > 2) && ((LOW_SHIFT_WIDTH % 2) == 1);
 localparam     int SFT_STAGES                          = FOLD_FINAL_RADIX4_BIT ?
@@ -158,8 +157,7 @@ else begin : g_single_jam_group
     assign shift_group = '0;
 end : g_single_jam_group
 
-// Growing-width radix right shifter: each stage expands only as wide as the
-// maximum reachable right shift so early stages avoid wide zero-padded muxes.
+// Growing-width radix right shifter: expand each stage only to its reachable shift range.
 for (stage = 1; stage <= SFT_STAGES; stage++) begin : g_radix_stage
     localparam int BIT_OFFSET      = SFT_BIT_WIDTH * (stage - 1);
     localparam int REMAINING_BITS  = LOW_SHIFT_WIDTH - BIT_OFFSET;

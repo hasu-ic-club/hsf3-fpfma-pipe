@@ -4,8 +4,8 @@ CAPI=2:
 # Solderpad Hardware License, Version 2.1, see LICENSE.SHL-2.1 for details.
 # SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 
-name: hasunosora:arith:fpfma_pipe:0.6
-description: Pipelined Parameterized Precision Floating Point Fused Multiply-Adder (FMA)
+name: hasunosora:arith:fpfma_pipe:0.7
+description: Pipelined Parameterized Mixed-Precision Floating Point Fused Multiply-Adder (FMA)
 
 filesets:
   include:
@@ -78,8 +78,10 @@ filesets:
         copyto: eval_timing_constraint_16nm.sdc
 
 parameters:
-  EXPONENT_WIDTH: { datatype: int, paramtype: vlogparam, default: 8 }
-  MANTISSA_WIDTH: { datatype: int, paramtype: vlogparam, default: 23 }
+  MUL_EXPONENT_WIDTH: { datatype: int, paramtype: vlogparam, default: 8 }
+  MUL_MANTISSA_WIDTH: { datatype: int, paramtype: vlogparam, default: 23 }
+  ACC_EXPONENT_WIDTH: { datatype: int, paramtype: vlogparam, default: 8 }
+  ACC_MANTISSA_WIDTH: { datatype: int, paramtype: vlogparam, default: 23 }
   FP_ROUND_MODE: { datatype: int, paramtype: vlogparam, default: 0 }
   EN_LAST_CTRL_PIPE: { datatype: int, paramtype: vlogparam, default: 0 }
   EN_DAZ_FTZ_MODE: { datatype: int, paramtype: vlogparam, default: 0 }
@@ -125,8 +127,10 @@ targets:
       vcs_options:
       - -timescale=1ns/1ps
     parameters:
-    - EXPONENT_WIDTH
-    - MANTISSA_WIDTH
+    - MUL_EXPONENT_WIDTH
+    - MUL_MANTISSA_WIDTH
+    - ACC_EXPONENT_WIDTH
+    - ACC_MANTISSA_WIDTH
     - FP_ROUND_MODE
     - EN_LAST_CTRL_PIPE
     - EN_DAZ_FTZ_MODE
@@ -140,8 +144,10 @@ targets:
     filesets_append:
     - eval_constraint
     parameters:
-    - EXPONENT_WIDTH
-    - MANTISSA_WIDTH
+    - MUL_EXPONENT_WIDTH
+    - MUL_MANTISSA_WIDTH
+    - ACC_EXPONENT_WIDTH
+    - ACC_MANTISSA_WIDTH
     - FP_ROUND_MODE
     - EN_LAST_CTRL_PIPE
     - EN_DAZ_FTZ_MODE
@@ -169,8 +175,10 @@ targets:
     - dc_scripts
     - asic_eval_constraint_tcbn16
     parameters:
-    - EXPONENT_WIDTH
-    - MANTISSA_WIDTH
+    - MUL_EXPONENT_WIDTH
+    - MUL_MANTISSA_WIDTH
+    - ACC_EXPONENT_WIDTH
+    - ACC_MANTISSA_WIDTH
     - FP_ROUND_MODE
     - EN_LAST_CTRL_PIPE
     - EN_DAZ_FTZ_MODE

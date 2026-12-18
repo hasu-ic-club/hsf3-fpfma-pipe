@@ -136,7 +136,7 @@ wheels = [
 [[package]]
 name = "hasunosora-hdl-test-tools"
 version = "0.1.0"
-source = { git = "https://github.com/hasu-ic-club/hasunosora-hdl-test-tools.git?tag=v0.1.0+#126ba6116f32dadfaba9156e98def2154e2e9416" }
+source = { git = "https://github.com/hasu-ic-club/hasunosora-hdl-test-tools.git?tag=v0.1.0#126ba6116f32dadfaba9156e98def2154e2e9416" }
 dependencies = [
     { name = "cocotb" },
     { name = "edalize" },
@@ -147,14 +147,14 @@ dependencies = [
 
 [[package]]
 name = "hsf3-fpfma-pipe"
-version = "0.3.0"
+version = "0.7.0"
 source = { virtual = "." }
 dependencies = [
     { name = "hasunosora-hdl-test-tools" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "hasunosora-hdl-test-tools", git = "https://github.com/hasu-ic-club/hasunosora-hdl-test-tools.git?tag=v0.1.0+" }]
+requires-dist = [{ name = "hasunosora-hdl-test-tools", git = "https://github.com/hasu-ic-club/hasunosora-hdl-test-tools.git?tag=v0.1.0" }]
 
 [[package]]
 name = "iniconfig"

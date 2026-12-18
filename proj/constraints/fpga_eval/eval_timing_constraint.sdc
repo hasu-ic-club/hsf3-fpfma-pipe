@@ -13,7 +13,7 @@
 # EMAIL:     apertureelectronic@outlook.com
 #-------------------------------------------------------------------------
 # RELEASE VERSION: 0.2
-# VERSION DESCRIPTION: First release
+# VERSION DESCRIPTION: Update main clock frequency to 450MHz
 #-------------------------------------------------------------------------
 # RELEASES:
 # VERSION    AUTHOR        RELEASE DATE  DESCRIPTION

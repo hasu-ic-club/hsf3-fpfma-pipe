@@ -22,7 +22,7 @@
 //                                        bypass to optimize the final stage's
 //                                        area.
 //-------------------------------------------------------------------------
-// PURPOSE: Specifal result generator for FMA
+// PURPOSE: Special result generator for FMA
 //          This module receives product flags and operand C's flags to
 //          determine which special result should be selected to output
 //          Also, this module provides the "pass_result" when the bypass
@@ -33,7 +33,7 @@
 // PARAMETER NAME  RANGE           DESCRIPTION             DEFAULT VALUE
 // EXPONENT_WIDTH  1-32            Exponent bit width      8
 // MANTISSA_WIDTH  1-128           Mantissa bit width      23
-// FP_ROUND_MOD    fp_round_mode_s Floating point rounding FP_ROUND_MODE_TIES_TO_EVEN
+// FP_ROUND_MODE   fp_round_mode_e Floating point rounding FP_ROUND_MODE_TIES_TO_EVEN
 //                                 mode
 //-FHDR--------------------------------------------------------------------
 
@@ -46,7 +46,7 @@
 `default_nettype wire
 `endif
 
-// Specifal result generator for FMA
+// Special result generator for FMA
 module hsf3_fma_sp_result_gen
 import hsf3_typedef_pkg::*;
 #(

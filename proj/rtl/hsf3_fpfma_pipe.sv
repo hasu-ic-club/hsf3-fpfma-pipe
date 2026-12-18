@@ -12,8 +12,8 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 0.5
-// VERSION DESCRIPTION: Add DAZ/FTZ mode
+// RELEASE VERSION: 0.7
+// VERSION DESCRIPTION: Support independent MUL/ACC mixed precision
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
@@ -38,46 +38,48 @@
 //                                          minimized logic path. Also, same logic
 //                                          of adders can be merged by advanced
 //                                          synthesis tools.
-// 0.5         O. Tsusaki   2026/12/13    Add DAZ/FTZ option parameter.
-//                                        - Enable DAZ (Denormals Are Zeros) and
-//                                          FTZ (Flush-to-Zero) will significantly
-//                                          reduce area and improve the performance.
-//                                          DAZ/FTZ mode is widely used in AI and DSP,
-//                                          as these workloads rarely require
-//                                          subnormal numbers.
+// 0.5        O. Tsusaki    2026/12/13    Add DAZ/FTZ mode option (EN_DAZ_FTZ_MODE).
+// 0.6        O. Tsusaki    2026/12/15    Add configurable 5-10 stage variable
+//                                        pipelining (LATENCY / MANUAL_SLICE).
+// 0.7        O. Tsusaki    2026/12/18    Support independent MUL (A/B) and ACC
+//                                        (C/result) floating-point precision widths,
+//                                        plus zero-padded low-bit adder optimization
+//                                        in AALU when PROD_GUARD_PAD > 0.
 //-------------------------------------------------------------------------
-// PURPOSE: Pipelined floating-point fused multipy-adder (FMA)
+// PURPOSE: Pipelined floating-point fused multiply-adder (FMA)
 //
 //-------------------------------------------------------------------------
 // PARAMETERS:
-// PARAMETER NAME    RANGE           DESCRIPTION                    DEFAULT VALUE
-// EXPONENT_WIDTH    1-32            Exponent bit width             8
-// MANTISSA_WIDTH    1-128           Mantissa bit width             23
-// FP_ROUND_MODE     fp_round_mode_s Floating point rounding        FP_ROUND_MODE_TIES_TO_EVEN
-//                                   mode
-// EN_LAST_CTRL_PIPE BOOL_FALSE/     Enable or disable the control  BOOL_FALSE
-//                   BOOL_TRUE       (handshake) signal register
-//                                   in last stage of pipeline.
-//                                   This increases the area but
-//                                   breaks the path of the READY
-//                                   signal, improves the timing
-//                                   of cascaded modules.
-// EN_DAZ_FTZ_MODE   BOOL_FALSE/     Enable DAZ/FTZ mode            BOOL_FALSE
-//                   BOOL_TRUE
-// LATENCY           5..10           Latency of the pipeline        5
-// MANUAL_SLICE\     bit [4:0]       Set bit to enable corresp-     5'b00000
-//                                   onding pipeline slice
-//                                   Set to all zero makes slice
-//                                   control automaticlly.
-//                                   The pipeline is from LSB to
-//                                   MSB:
-//                                   [0]: Preproc: S1, S2
-//                                   [1]: MALU: S1, S2
-//                                   [2]: AALU: S1, S2
-//                                   [3]: Renorm: S1, S2
-//                                   [4]: RndPack: S1, S2
-//                                   Note: Count of 1 in this option
-//                                   must matching LATENCY - 5
+// PARAMETER NAME      RANGE           DESCRIPTION                    DEFAULT VALUE
+// MUL_EXPONENT_WIDTH  1-32            Multiplier (A/B) exp width     8
+// MUL_MANTISSA_WIDTH  1-128           Multiplier (A/B) mant width    23
+// ACC_EXPONENT_WIDTH  1-32            Accumulator (C/out) exp width  8
+// ACC_MANTISSA_WIDTH  1-128           Accumulator (C/out) mant width 23
+// FP_ROUND_MODE       fp_round_mode_e Floating point rounding        FP_ROUND_MODE_TIES_TO_EVEN
+//                                     mode
+// EN_LAST_CTRL_PIPE   BOOL_FALSE/     Enable or disable the control  BOOL_FALSE
+//                     BOOL_TRUE       (handshake) signal register
+//                                     in last stage of pipeline.
+//                                     This increases the area but
+//                                     breaks the path of the READY
+//                                     signal, improves the timing
+//                                     of cascaded modules.
+// EN_DAZ_FTZ_MODE     BOOL_FALSE/     Enable DAZ/FTZ mode            BOOL_FALSE
+//                     BOOL_TRUE
+// LATENCY             5..10           Latency of the pipeline        5
+// MANUAL_SLICE        bit [4:0]       Set bit to enable corresp-     5'b00000
+//                                     onding pipeline slice
+//                                     Set to all zero makes slice
+//                                     control automaticlly.
+//                                     The pipeline is from LSB to
+//                                     MSB:
+//                                     [0]: Preproc: S1, S2
+//                                     [1]: MALU: S1, S2
+//                                     [2]: AALU: S1, S2
+//                                     [3]: Renorm: S1, S2
+//                                     [4]: RndPack: S1, S2
+//                                     Note: Count of 1 in this option
+//                                     must matching LATENCY - 5
 //
 //-FHDR--------------------------------------------------------------------
 
@@ -90,42 +92,45 @@
 `default_nettype wire
 `endif
 
-// Pipelined floating-point fused multipy-adder (FMA)
+// Pipelined floating-point fused multiply-adder (FMA)
 module hsf3_fpfma_pipe
 import hs_ifr_misc_typedefs_pkg::*;
 import hs_math_basic_pkg::hamming_dist;
 import hsf3_typedef_pkg::*;
 #(
-    parameter int             EXPONENT_WIDTH    = 8,
-    parameter int             MANTISSA_WIDTH    = 23,
-    parameter fp_round_mode_e FP_ROUND_MODE     = FP_ROUND_MODE_TIES_TO_EVEN,
-    parameter bool_e          EN_LAST_CTRL_PIPE = BOOL_FALSE,
-    parameter bool_e          EN_DAZ_FTZ_MODE   = BOOL_FALSE,
-    parameter int             LATENCY           = 5,
-    parameter bit [4:0]       MANUAL_SLICE      = 5'b00000,
-    `LP_MODULE int OP_WIDTH = 1 + EXPONENT_WIDTH + MANTISSA_WIDTH
+    parameter int             MUL_EXPONENT_WIDTH = 8,
+    parameter int             MUL_MANTISSA_WIDTH = 23,
+    parameter int             ACC_EXPONENT_WIDTH = 8,
+    parameter int             ACC_MANTISSA_WIDTH = 23,
+    parameter fp_round_mode_e FP_ROUND_MODE      = FP_ROUND_MODE_TIES_TO_EVEN,
+    parameter bool_e          EN_LAST_CTRL_PIPE  = BOOL_FALSE,
+    parameter bool_e          EN_DAZ_FTZ_MODE    = BOOL_FALSE,
+    parameter int             LATENCY            = 5,
+    parameter bit [4:0]       MANUAL_SLICE       = 5'b00000,
+    `LP_MODULE int MUL_OP_WIDTH = hsf3_op_width(MUL_EXPONENT_WIDTH, MUL_MANTISSA_WIDTH),
+    `LP_MODULE int ACC_OP_WIDTH = hsf3_op_width(ACC_EXPONENT_WIDTH, ACC_MANTISSA_WIDTH)
 )
 (
     // Clock & reset
-    input  logic                  clk,
-    input  logic                  aresetn,
+    input  logic                      clk,
+    input  logic                      aresetn,
 
     // Operators input (handshake)
-    input  logic [OP_WIDTH - 1:0] op_a_in,
-    input  logic [OP_WIDTH - 1:0] op_b_in,
-    input  logic [OP_WIDTH - 1:0] op_c_in,
-    input  logic                  op_valid,
-    output logic                  op_ready,
+    input  logic [MUL_OP_WIDTH - 1:0] op_a_in,
+    input  logic [MUL_OP_WIDTH - 1:0] op_b_in,
+    input  logic [ACC_OP_WIDTH - 1:0] op_c_in,
+    input  logic                      op_valid,
+    output logic                      op_ready,
 
     // Result output (handshake)
-    output logic [OP_WIDTH - 1:0] result_out,
-    output logic                  result_valid,
-    input  logic                  result_ready,
+    output logic [ACC_OP_WIDTH - 1:0] result_out,
+    output logic                      result_valid,
+    input  logic                      result_ready,
 
     // Exception output (sync with result)
-    output logic                  exception_out,    // Indicate the result has exception value (NaN/infinite)
-    output logic                  nan_out,          // Indicate the result is NaN
-    output logic                  inf_out           // Indicate the result is infinite
+    output logic                      exception_out,    // Indicate the result has exception value (NaN/infinite)
+    output logic                      nan_out,          // Indicate the result is NaN
+    output logic                      inf_out           // Indicate the result is infinite
 );
 
 // Function to get slice enable automatically
@@ -159,7 +164,7 @@ if ((LATENCY < 5) || (LATENCY > 10)) begin : g_lat_oor
 end : g_lat_oor
 `GENERATE_END
 
-// Asset the slice control is valid and mapping the slice
+// Assert the slice control is valid and map the slice
 `GENERATE_START
 if (MANUAL_SLICE == '0) begin : g_slice_auto
 `ifndef SYNTHESIS
@@ -175,30 +180,28 @@ else begin : g_slice_manual
 end : g_slice_manual
 `GENERATE_END
 
-`HSF3_MANTISSA_TYPEDEF(MANTISSA_WIDTH);
-`HSF3_EXPONENT_TYPEDEF(EXPONENT_WIDTH);
-
-`HSF3_EXT_MANT_TYPEDEF(MANTISSA_WIDTH);
-`HSF3_PROD_MANT_TYPEDEF(MANTISSA_WIDTH);
+`HSF3_EXT_MANT_TYPEDEF_NAMED(mul_ext_mant_t, MUL_MANTISSA_WIDTH);
+`HSF3_EXT_MANT_TYPEDEF_NAMED(acc_ext_mant_t, ACC_MANTISSA_WIDTH);
+`HSF3_PROD_MANT_TYPEDEF(MUL_MANTISSA_WIDTH);
 
 localparam int           NUM_STAGES               = LATENCY;
 localparam int           NUM_STAGE_EXCEPT_SKID    = NUM_STAGES - 1;
 
-localparam int           LZC_WIDTH                = $clog2(MANTISSA_WIDTH + 1 + 1);
-localparam int           REXP_WIDTH               = hs_math_basic_pkg::max(EXPONENT_WIDTH, LZC_WIDTH) + 1;
-localparam int           REXP_SUM_WIDTH           = REXP_WIDTH + 2;
-localparam int           FULL_PROD_WIDTH          = MANTISSA_WIDTH * 2 + 2;
-localparam int           PROD_GUARD_PAD           = (MANTISSA_WIDTH == 1) ? 1 : 0;                                                 // Only needed when M = 1
-localparam int           ADD_LOW_WIDTH            = FULL_PROD_WIDTH + PROD_GUARD_PAD;
-localparam int           ADD_HIGH_WIDTH           = MANTISSA_WIDTH + 3;
-localparam int           ALIGNED_WIDTH            = ADD_LOW_WIDTH + ADD_HIGH_WIDTH;
+localparam int           MUL_LZC_WIDTH            = hsf3_lzc_width(MUL_MANTISSA_WIDTH);
+localparam int           ACC_LZC_WIDTH            = hsf3_lzc_width(ACC_MANTISSA_WIDTH);
+localparam int           REXP_ACC_WIDTH           = hsf3_rexp_width(ACC_EXPONENT_WIDTH, ACC_MANTISSA_WIDTH);
+localparam int           REXP_SUM_WIDTH           = hsf3_rexp_sum_width(
+        MUL_EXPONENT_WIDTH, MUL_MANTISSA_WIDTH, ACC_EXPONENT_WIDTH, ACC_MANTISSA_WIDTH);
+localparam int           ADD_LOW_WIDTH            = hsf3_add_low_width(MUL_MANTISSA_WIDTH, ACC_MANTISSA_WIDTH);
+localparam int           ADD_HIGH_WIDTH           = hsf3_add_high_width(ACC_MANTISSA_WIDTH);
+localparam int           ALIGNED_WIDTH            = hsf3_aligned_width(MUL_MANTISSA_WIDTH, ACC_MANTISSA_WIDTH);
 localparam int           SUM_LOW_WIDTH            = ADD_LOW_WIDTH + 1;
-localparam int           SUM_WIDTH                = ALIGNED_WIDTH + 1;
+localparam int           SUM_WIDTH                = hsf3_sum_width(MUL_MANTISSA_WIDTH, ACC_MANTISSA_WIDTH);
 localparam int           C_SHIFT_WIDTH            = ALIGNED_WIDTH + 1;
 localparam int           C_SFT_AMT_WIDTH          = $clog2(C_SHIFT_WIDTH + 1);
 
 localparam int           GROUP_SIZE               = 1 << RENORM_FINE_OFF_W;
-localparam int           PAD_LOW                  = MANTISSA_WIDTH + 2;
+localparam int           PAD_LOW                  = ACC_MANTISSA_WIDTH + 2;
 localparam int           VALID_WINDOW_COUNT       = (EN_DAZ_FTZ_MODE == BOOL_TRUE) ? SUM_WIDTH : (SUM_WIDTH + PAD_LOW);
 localparam int           GROUP_COUNT              = (VALID_WINDOW_COUNT + GROUP_SIZE - 1) / GROUP_SIZE;
 // The bank size is a power of two so the group index can be split into two fields.
@@ -207,7 +210,7 @@ localparam int           CANDIDATE_IDX_WIDTH      = $clog2(CANDIDATE_PER_BANK);
 localparam int           GROUP_IDX_WIDTH          = (GROUP_COUNT > CANDIDATE_PER_BANK) ? $clog2(GROUP_COUNT) : CANDIDATE_IDX_WIDTH;
 localparam int           LEAD_IDX_WIDTH           = $clog2(SUM_WIDTH + 1) + 1;
 
-typedef logic signed [REXP_WIDTH - 1:0]      rexp_t;
+typedef logic signed [REXP_ACC_WIDTH - 1:0]  acc_rexp_t;
 typedef logic        [C_SFT_AMT_WIDTH - 1:0] c_sft_amt_t;
 typedef logic signed [REXP_SUM_WIDTH - 1:0]  prod_rexp_t;
 typedef logic        [SUM_WIDTH - 1:0]       mant_sum_t;
@@ -216,33 +219,33 @@ typedef logic        [ALIGNED_WIDTH - 1:0]   c_aligned_t;
 // Packed structures for inter-stage data path
 typedef struct packed
 {
-    fp_ext_mant_t                ext_mant_a;
-    fp_ext_mant_t                ext_mant_b;
-    fp_ext_mant_t                ext_mant_c;
-    logic [EXPONENT_WIDTH - 1:0] exp_a;
-    logic [EXPONENT_WIDTH - 1:0] exp_b;
-    logic [EXPONENT_WIDTH - 1:0] exp_c;
-    logic [LZC_WIDTH - 1:0]      lzc_a;
-    logic [LZC_WIDTH - 1:0]      lzc_b;
-    logic [LZC_WIDTH - 1:0]      lzc_c;
-    preproc_s1_flags_s           flags;
+    mul_ext_mant_t                   ext_mant_a;
+    mul_ext_mant_t                   ext_mant_b;
+    acc_ext_mant_t                   ext_mant_c;
+    logic [MUL_EXPONENT_WIDTH - 1:0] exp_a;
+    logic [MUL_EXPONENT_WIDTH - 1:0] exp_b;
+    logic [ACC_EXPONENT_WIDTH - 1:0] exp_c;
+    logic [MUL_LZC_WIDTH - 1:0]      lzc_a;
+    logic [MUL_LZC_WIDTH - 1:0]      lzc_b;
+    logic [ACC_LZC_WIDTH - 1:0]      lzc_c;
+    preproc_s1_flags_s               flags;
 } preproc_s1_s2_dp_s;
 
 typedef struct packed
 {
-    fp_ext_mant_t   mant_a;
-    fp_ext_mant_t   mant_b;
-    fp_ext_mant_t   mant_c;
+    mul_ext_mant_t  mant_a;
+    mul_ext_mant_t  mant_b;
+    acc_ext_mant_t  mant_c;
     prod_rexp_t     prod_exp;
-    rexp_t          c_exp_or_pass;
+    acc_rexp_t      c_exp_or_pass;
     preproc_flags_s flags;
 } preproc_malu_dp_s;
 
 typedef struct packed
 {
-    fp_ext_mant_t   mant_a;
-    fp_ext_mant_t   mant_b;
-    fp_ext_mant_t   mant_c;
+    mul_ext_mant_t  mant_a;
+    mul_ext_mant_t  mant_b;
+    acc_ext_mant_t  mant_c;
     c_sft_amt_t     c_sft_amt;
     prod_rexp_t     exp_base;
     malu_s1_flags_s flags;
@@ -284,16 +287,16 @@ typedef struct packed
 
 typedef struct packed
 {
-    logic [$bits(fp_ext_mant_t) + RENORM_WIN_EXT_BITS - 1:0] coarse_window;
-    renorm_fine_off_t                                        fine_offset;
-    logic                                                       coarse_sticky;
-    prod_rexp_t                                                 exp_rnd;
-    renorm_flags_s                                              flags;
+    logic [$bits(acc_ext_mant_t) + RENORM_WIN_EXT_BITS - 1:0] coarse_window;
+    renorm_fine_off_t                                         fine_offset;
+    logic                                                     coarse_sticky;
+    prod_rexp_t                                               exp_rnd;
+    renorm_flags_s                                            flags;
 } renorm_rnd_pack_dp_s;
 
 typedef struct packed
 {
-    fp_ext_mant_t  mant_pre_rnd;
+    acc_ext_mant_t mant_pre_rnd;
     grs_s          grs;
     prod_rexp_t    exp_rnd;
     renorm_flags_s flags;
@@ -301,8 +304,8 @@ typedef struct packed
 
 typedef struct packed
 {
-    logic [OP_WIDTH - 1:0] result;
-    exception_flags_s      exception_flags;
+    logic [ACC_OP_WIDTH - 1:0] result;
+    exception_flags_s          exception_flags;
 } rnd_pack_out_dp_s;
 
 // Pipeline global enable
@@ -362,10 +365,12 @@ assign op_ready                         = pipe_en;
 
 // Stage I: Operand preprocessing
 hsf3_preproc #(
-    .EXPONENT_WIDTH (EXPONENT_WIDTH ),
-    .MANTISSA_WIDTH (MANTISSA_WIDTH ),
-    .FP_ROUND_MODE  (FP_ROUND_MODE  ),
-    .EN_DAZ_MODE    (EN_DAZ_FTZ_MODE)
+    .MUL_EXPONENT_WIDTH(MUL_EXPONENT_WIDTH),
+    .MUL_MANTISSA_WIDTH(MUL_MANTISSA_WIDTH),
+    .ACC_EXPONENT_WIDTH(ACC_EXPONENT_WIDTH),
+    .ACC_MANTISSA_WIDTH(ACC_MANTISSA_WIDTH),
+    .FP_ROUND_MODE     (FP_ROUND_MODE     ),
+    .EN_DAZ_MODE       (EN_DAZ_FTZ_MODE   )
 )
 preproc_inst (
     .op_a_in          (op_a_in                  ),
@@ -436,8 +441,10 @@ preproc_malu_pipe_inst
 
 // Stage II: Multiply and compute alignment control
 hsf3_malu #(
-    .EXPONENT_WIDTH(EXPONENT_WIDTH),
-    .MANTISSA_WIDTH(MANTISSA_WIDTH)
+    .MUL_EXPONENT_WIDTH(MUL_EXPONENT_WIDTH),
+    .MUL_MANTISSA_WIDTH(MUL_MANTISSA_WIDTH),
+    .ACC_EXPONENT_WIDTH(ACC_EXPONENT_WIDTH),
+    .ACC_MANTISSA_WIDTH(ACC_MANTISSA_WIDTH)
 )
 malu_inst (
     .mant_a_in       (malu_in.mant_a       ),
@@ -482,7 +489,7 @@ if (SLICE_EN[1]) begin : g_slice_malu_on
     );
 end : g_slice_malu_on
 else begin : g_slice_malu_off
-    // Connect intra stage signals direclty
+    // Connect intra-stage signals directly
     assign malu_s2_in             = malu_s1_out;
 end : g_slice_malu_off
 `GENERATE_END
@@ -501,8 +508,10 @@ malu_aalu_pipe_inst
 
 // Stage III: Align operands and add or subtract
 hsf3_aalu #(
-    .EXPONENT_WIDTH(EXPONENT_WIDTH),
-    .MANTISSA_WIDTH(MANTISSA_WIDTH)
+    .MUL_EXPONENT_WIDTH(MUL_EXPONENT_WIDTH),
+    .MUL_MANTISSA_WIDTH(MUL_MANTISSA_WIDTH),
+    .ACC_EXPONENT_WIDTH(ACC_EXPONENT_WIDTH),
+    .ACC_MANTISSA_WIDTH(ACC_MANTISSA_WIDTH)
 )
 aalu_inst (
     .prod_mant_in       (aalu_in.mant_prod       ),
@@ -559,9 +568,11 @@ aalu_renorm_pipe_inst
 
 // Stage IV: Result renormalization
 hsf3_renorm #(
-    .EXPONENT_WIDTH(EXPONENT_WIDTH ),
-    .MANTISSA_WIDTH(MANTISSA_WIDTH ),
-    .EN_FTZ_MODE   (EN_DAZ_FTZ_MODE)
+    .MUL_EXPONENT_WIDTH(MUL_EXPONENT_WIDTH),
+    .MUL_MANTISSA_WIDTH(MUL_MANTISSA_WIDTH),
+    .ACC_EXPONENT_WIDTH(ACC_EXPONENT_WIDTH),
+    .ACC_MANTISSA_WIDTH(ACC_MANTISSA_WIDTH),
+    .EN_FTZ_MODE       (EN_DAZ_FTZ_MODE   )
 )
 renorm_inst (
     .mant_sum_in       (renorm_in.mant_sum       ),
@@ -604,7 +615,7 @@ if (SLICE_EN[3]) begin : g_slice_renorm_on
     );
 end : g_slice_renorm_on
 else begin : g_slice_renorm_off
-    // Connect intra stage signals direclty
+    // Connect intra-stage signals directly
     assign renorm_s2_in           = renorm_s1_out;
 end : g_slice_renorm_off
 `GENERATE_END
@@ -623,10 +634,12 @@ renorm_rnd_pack_pipe_inst
 
 // Stage V: Round and pack the result
 hsf3_rnd_pack #(
-    .EXPONENT_WIDTH(EXPONENT_WIDTH ),
-    .MANTISSA_WIDTH(MANTISSA_WIDTH ),
-    .FP_ROUND_MODE (FP_ROUND_MODE  ),
-    .EN_FTZ_MODE   (EN_DAZ_FTZ_MODE)
+    .MUL_EXPONENT_WIDTH(MUL_EXPONENT_WIDTH),
+    .MUL_MANTISSA_WIDTH(MUL_MANTISSA_WIDTH),
+    .ACC_EXPONENT_WIDTH(ACC_EXPONENT_WIDTH),
+    .ACC_MANTISSA_WIDTH(ACC_MANTISSA_WIDTH),
+    .FP_ROUND_MODE     (FP_ROUND_MODE     ),
+    .EN_FTZ_MODE       (EN_DAZ_FTZ_MODE   )
 )
 rnd_pack_inst (
     .coarse_window_in   (rnd_pack_in.coarse_window    ),

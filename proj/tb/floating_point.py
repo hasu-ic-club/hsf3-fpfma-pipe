@@ -446,66 +446,86 @@ class FloatingPoint:
         return fp_result
 
     @staticmethod
-    def fma(a, b, c, 
+    def fma(a, b, c,
             rounding_mode: FloatingPointRoundingMode = FloatingPointRoundingMode.NEAREST_EVEN,
             en_daz_ftz: bool = False):
-        assert a.M == b.M == c.M and a.E == b.E == c.E, "Floating point formats must match for FMA."
+        assert a.M == b.M and a.E == b.E, "Multiplier operand formats must match for FMA."
         result = FloatingPoint.fma_bits(
-            a.M, a.E, a.get_binary(), b.get_binary(), c.get_binary(), rounding_mode, en_daz_ftz
+            a.M, a.E, c.M, c.E, a.get_binary(), b.get_binary(), c.get_binary(),
+            rounding_mode, en_daz_ftz,
         )
-        return FloatingPoint(a.M, a.E, result)
+        return FloatingPoint(c.M, c.E, result)
 
     @staticmethod
-    def fma_bits(M, E, a, b, c,
+    def fma_bits(mul_M, mul_E, acc_M, acc_E, a, b, c,
                  rounding_mode: FloatingPointRoundingMode = FloatingPointRoundingMode.NEAREST_EVEN,
                  en_daz_ftz: bool = False):
-        """Compute a * b + c with one rounding, also for packed formats wider than 64 bits."""
-        sign_shift = E + M
-        sign_bit = 1 << sign_shift
-        hidden = 1 << M
-        exp_max = (1 << E) - 1
-        infinity = exp_max << M
+        """Compute a * b + c with one rounding for mixed MUL(a,b) and ACC(c,out) formats."""
+        mul_sign_shift = mul_E + mul_M
+        mul_sign_bit = 1 << mul_sign_shift
+        mul_hidden = 1 << mul_M
+        mul_exp_max = (1 << mul_E) - 1
+        mul_bias = mul_exp_max // 2
+        mul_infinity = mul_exp_max << mul_M
+
+        acc_sign_shift = acc_E + acc_M
+        acc_sign_bit = 1 << acc_sign_shift
+        acc_hidden = 1 << acc_M
+        acc_exp_max = (1 << acc_E) - 1
+        acc_bias = acc_exp_max // 2
+        acc_infinity = acc_exp_max << acc_M
+
         toward_negative = rounding_mode == FloatingPointRoundingMode.TOWARD_NEGATIVE
-        a_mag, b_mag, c_mag = (operand & (sign_bit - 1) for operand in (a, b, c))
+        a_mag = a & (mul_sign_bit - 1)
+        b_mag = b & (mul_sign_bit - 1)
+        c_mag = c & (acc_sign_bit - 1)
         if en_daz_ftz:
             # DAZ: flush subnormal input magnitudes to zero while preserving sign bits.
-            a_mag, b_mag, c_mag = (0 if mag < hidden else mag for mag in (a_mag, b_mag, c_mag))
-        prod_sign = ((a ^ b) >> sign_shift) & 1
-        c_sign = (c >> sign_shift) & 1
+            if a_mag < mul_hidden:
+                a_mag = 0
+            if b_mag < mul_hidden:
+                b_mag = 0
+            if c_mag < acc_hidden:
+                c_mag = 0
+
+        prod_sign = ((a ^ b) >> mul_sign_shift) & 1
+        c_sign = (c >> acc_sign_shift) & 1
         prod_zero = a_mag == 0 or b_mag == 0
 
-        # Match MultiplyAdd's canonical NaN, infinities, and signed zeros.
-        if max(a_mag, b_mag, c_mag) > infinity:
-            return infinity | 1
-        if a_mag == infinity or b_mag == infinity:
-            if prod_zero or (c_mag == infinity and prod_sign != c_sign):
-                return infinity | 1
-            return (prod_sign << sign_shift) | infinity
-        if c_mag == infinity or (prod_zero and c_mag != 0):
-            return (c_sign << sign_shift) | c_mag
+        # Canonical ACC NaN, infinities, and signed zeros.
+        if a_mag > mul_infinity or b_mag > mul_infinity or c_mag > acc_infinity:
+            return acc_infinity | 1
+        if a_mag == mul_infinity or b_mag == mul_infinity:
+            if prod_zero or (c_mag == acc_infinity and prod_sign != c_sign):
+                return acc_infinity | 1
+            return (prod_sign << acc_sign_shift) | acc_infinity
+        if c_mag == acc_infinity or (prod_zero and c_mag != 0):
+            return (c_sign << acc_sign_shift) | c_mag
         if prod_zero:
             zero_sign = prod_sign if prod_sign == c_sign else int(toward_negative)
-            return zero_sign << sign_shift
+            return zero_sign << acc_sign_shift
 
-        def decode(magnitude):
+        def decode(magnitude, M, hidden):
             exponent, fraction = divmod(magnitude, hidden)
             if exponent:
                 return exponent, hidden | fraction
             shift = M + 1 - fraction.bit_length()
             return 1 - shift, fraction << shift
 
-        # Place the full product and C at the same hidden-bit index.
-        a_exp, a_mantissa = decode(a_mag)
-        b_exp, b_mantissa = decode(b_mag)
+        # Place the full product and C at the same hidden-bit index in ACC-biased exponent space.
+        a_exp, a_mantissa = decode(a_mag, mul_M, mul_hidden)
+        b_exp, b_mantissa = decode(b_mag, mul_M, mul_hidden)
         product = a_mantissa * b_mantissa
-        hidden_index = 2 * M + 2
-        prod_carry = product >> (hidden_index - 1)
-        prod_exp = a_exp + b_exp - exp_max // 2 + prod_carry
-        large = (prod_exp, product << (2 - prod_carry), prod_sign)
+        prod_carry = product >> (2 * mul_M + 1)
+        prod_exp = a_exp + b_exp - 2 * mul_bias + acc_bias + prod_carry
+
+        # Keep 4 low bits below both product and ACC LSBs for G/R/S and 1-bit borrow.
+        hidden_index = max(2 * mul_M, acc_M) + 4
+        large = (prod_exp, product << (hidden_index - (2 * mul_M + prod_carry)), prod_sign)
         small = (prod_exp, 0, c_sign)
         if c_mag:
-            c_exp, c_mantissa = decode(c_mag)
-            small = (c_exp, c_mantissa << (M + 2), c_sign)
+            c_exp, c_mantissa = decode(c_mag, acc_M, acc_hidden)
+            small = (c_exp, c_mantissa << (hidden_index - acc_M), c_sign)
         if large[:2] < small[:2]:
             large, small = small, large
 
@@ -514,16 +534,16 @@ class FloatingPoint:
         aligned = FloatingPointGRS.rshift_jam(small_mantissa, base_exp - small_exp)
         total = large_mantissa + aligned if sign == small_sign else large_mantissa - aligned
         if total == 0:
-            return sign_bit if toward_negative else 0
+            return acc_sign_bit if toward_negative else 0
 
         # Pre-rounding FTZ flushes any non-zero result with normalized exponent < 1 to signed zero.
         raw_exp = base_exp + total.bit_length() - 1 - hidden_index
         if en_daz_ftz and raw_exp < 1:
-            return sign << sign_shift
+            return sign << acc_sign_shift
 
-        # Use exponent 1 for subnormal scaling and round the fused sum once.
+        # Use exponent 1 for subnormal scaling and round the fused sum once to ACC precision.
         result_exp = max(1, raw_exp)
-        shift_to_grs = result_exp - base_exp + hidden_index - M - 3
+        shift_to_grs = result_exp - base_exp + hidden_index - acc_M - 3
         if shift_to_grs > 0:
             total = FloatingPointGRS.rshift_jam(total, shift_to_grs)
         elif shift_to_grs < 0:
@@ -532,21 +552,21 @@ class FloatingPoint:
         grs = FloatingPointGRS()
         mantissa = grs.set_grs_from_ext_mantissa(total)
         mantissa = grs.apply_grs_rounding(mantissa, sign, rounding_mode)
-        if mantissa >= 2 * hidden:
+        if mantissa >= 2 * acc_hidden:
             mantissa >>= 1
             result_exp += 1
-        if mantissa < hidden:
+        if mantissa < acc_hidden:
             result_exp = 0
 
-        result_sign = sign << sign_shift
-        if result_exp >= exp_max:
+        result_sign = sign << acc_sign_shift
+        if result_exp >= acc_exp_max:
             to_infinity = (
                 rounding_mode == FloatingPointRoundingMode.NEAREST_EVEN
                 or (rounding_mode == FloatingPointRoundingMode.TOWARD_POSITIVE and sign == 0)
                 or (toward_negative and sign == 1)
             )
-            return result_sign | (infinity if to_infinity else infinity - 1)
-        return result_sign | (result_exp << M) | (mantissa & (hidden - 1))
+            return result_sign | (acc_infinity if to_infinity else acc_infinity - 1)
+        return result_sign | (result_exp << acc_M) | (mantissa & (acc_hidden - 1))
 
 def simple_test_fp32(f_a, f_b, f_c, expected):
     b_a, b_b, b_c, expected_binary = (

@@ -12,12 +12,13 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 0.1
-// VERSION DESCRIPTION: First edition
+// RELEASE VERSION: 0.2
+// VERSION DESCRIPTION: Support mixed MUL/ACC precision
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
 // 0.1        O. Tsusaki    2026/12/15    First Edition
+// 0.2        O. Tsusaki    2026/12/18    Support separate MUL/ACC precision widths
 //-------------------------------------------------------------------------
 // PURPOSE: Part (stage) I of result renormalization unit (Renorm)
 //          for pipelined FMA.
@@ -25,11 +26,13 @@
 //          informations for determine coarse window of renorm shifting.
 //-------------------------------------------------------------------------
 // PARAMETERS:
-// PARAMETER NAME  RANGE           DESCRIPTION             DEFAULT VALUE
-// EXPONENT_WIDTH  1-32            Exponent bit width      8
-// MANTISSA_WIDTH  1-128           Mantissa bit width      23
-// EN_FTZ_MODE     BOOL_FALSE/     Enable FTZ mode         BOOL_FALSE
-//                 BOOL_TRUE
+// PARAMETER NAME      RANGE       DESCRIPTION                 DEFAULT VALUE
+// MUL_EXPONENT_WIDTH  1-32        Multiplier exponent width   8
+// MUL_MANTISSA_WIDTH  1-128       Multiplier mantissa width   23
+// ACC_EXPONENT_WIDTH  1-32        Accumulator exponent width  8
+// ACC_MANTISSA_WIDTH  1-128       Accumulator mantissa width  23
+// EN_FTZ_MODE         BOOL_FALSE/ Enable FTZ mode             BOOL_FALSE
+//                     BOOL_TRUE
 //-FHDR--------------------------------------------------------------------
 
 `include "hs_ifr_global.svh"
@@ -46,20 +49,16 @@ module hsf3_renorm_s1
 import hsf3_typedef_pkg::*;
 import hs_ifr_misc_typedefs_pkg::*;
 #(
-    parameter int             EXPONENT_WIDTH = 8,
-    parameter int             MANTISSA_WIDTH = 23,
-    parameter bool_e          EN_FTZ_MODE    = BOOL_FALSE,
-    `LP_MODULE int LZC_WIDTH           = $clog2(MANTISSA_WIDTH + 1 + 1),
-    `LP_MODULE int REXP_WIDTH          = hs_math_basic_pkg::max(EXPONENT_WIDTH, LZC_WIDTH) + 1,
-    `LP_MODULE int REXP_SUM_WIDTH      = REXP_WIDTH + 2,
-    `LP_MODULE int FULL_PROD_WIDTH     = MANTISSA_WIDTH * 2 + 2,
-    `LP_MODULE int PROD_GUARD_PAD      = (MANTISSA_WIDTH == 1) ? 1 : 0,   // Only needed when M = 1
-    `LP_MODULE int ADD_LOW_WIDTH       = FULL_PROD_WIDTH + PROD_GUARD_PAD,
-    `LP_MODULE int ADD_HIGH_WIDTH      = MANTISSA_WIDTH + 3,
-    `LP_MODULE int ALIGNED_WIDTH       = ADD_LOW_WIDTH + ADD_HIGH_WIDTH,
-    `LP_MODULE int SUM_WIDTH           = ALIGNED_WIDTH + 1,
+    parameter int             MUL_EXPONENT_WIDTH = 8,
+    parameter int             MUL_MANTISSA_WIDTH = 23,
+    parameter int             ACC_EXPONENT_WIDTH = 8,
+    parameter int             ACC_MANTISSA_WIDTH = 23,
+    parameter bool_e          EN_FTZ_MODE        = BOOL_FALSE,
+    `LP_MODULE int REXP_SUM_WIDTH      = hsf3_rexp_sum_width(
+        MUL_EXPONENT_WIDTH, MUL_MANTISSA_WIDTH, ACC_EXPONENT_WIDTH, ACC_MANTISSA_WIDTH),
+    `LP_MODULE int SUM_WIDTH           = hsf3_sum_width(MUL_MANTISSA_WIDTH, ACC_MANTISSA_WIDTH),
     `LP_MODULE int GROUP_SIZE          = 1 << RENORM_FINE_OFF_W,
-    `LP_MODULE int PAD_LOW             = MANTISSA_WIDTH + 2,
+    `LP_MODULE int PAD_LOW             = ACC_MANTISSA_WIDTH + 2,
     `LP_MODULE int VALID_WINDOW_COUNT  = (EN_FTZ_MODE == BOOL_TRUE) ? SUM_WIDTH : (SUM_WIDTH + PAD_LOW),
     `LP_MODULE int GROUP_COUNT         = (VALID_WINDOW_COUNT + GROUP_SIZE - 1) / GROUP_SIZE,
     `LP_MODULE int LEAD_GROUP_COUNT    = (SUM_WIDTH + GROUP_SIZE - 1) / GROUP_SIZE,
@@ -84,7 +83,6 @@ import hs_ifr_misc_typedefs_pkg::*;
 
 localparam int        LEAD_PAD_HIGH                         = LEAD_GROUP_COUNT * GROUP_SIZE - SUM_WIDTH;
 localparam int        PADDED_SUM_WIDTH                      = LEAD_PAD_HIGH + SUM_WIDTH;
-localparam int        SUM_MSB_IDX                           = SUM_WIDTH - 1;
 localparam int        RENORM_CALC_WIDTH                     = REXP_SUM_WIDTH + 1;
 
 typedef logic [LEAD_GROUP_COUNT - 1:0] lead_grp_t;
@@ -206,17 +204,17 @@ if (EN_FTZ_MODE == BOOL_FALSE) begin : g_prec_window_sel
 
     // Lower-bound bit index of coarse window
     // Note: If we want to put bit h to MSB of mantissa (normalized),
-    //       the exponent should be exp_base + h - FULL_PROD_WIDTH.
+    //       the exponent should be exp_base + h - (SUM_WIDTH - 1).
     //       And the IEEE754 requires exponent >= 1, so that
-    //           h >= FULL_PROD_WIDTH + 1 - exp_base
+    //           h >= SUM_WIDTH - exp_base
     //       so, this is the lower-bound of h
-    assign limit_hi          = renorm_calc_t'(SUM_MSB_IDX + 1) - exp_base_calc;
+    assign limit_hi               = renorm_calc_t'(SUM_WIDTH) - exp_base_calc;
 
     // Assign which group is the lower bound in
     assign limit_group            = grp_idx_t'($unsigned(limit_hi) >> RENORM_FINE_OFF_W);
     assign limit_offset           = renorm_fine_off_t'(limit_hi);
 
-    assign limit_past_window      = (limit_hi >= $bits(limit_hi)'(VALID_WINDOW_COUNT));
+    assign limit_past_window      = (limit_hi >= renorm_calc_t'(VALID_WINDOW_COUNT));
     assign limit_valid            = !limit_hi[RENORM_CALC_WIDTH - 1] && !limit_past_window;
 
     // Determine which group (generated by lead of limited by exponent)

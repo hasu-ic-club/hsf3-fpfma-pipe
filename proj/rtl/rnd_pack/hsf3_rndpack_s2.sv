@@ -12,27 +12,27 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 0.1
-// VERSION DESCRIPTION: First edition
+// RELEASE VERSION: 0.2
+// VERSION DESCRIPTION: Support mixed MUL/ACC precision
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
 // 0.1        O. Tsusaki    2026/12/15    First Edition
+// 0.2        O. Tsusaki    2026/12/18    Support separate MUL/ACC precision widths
 //-------------------------------------------------------------------------
-// PURPOSE: Part (stage) II of rounding and repack unit (Rnd/Pack)
-//          for pipelined FMA.
-//          This module performs GRS rounding, post-round renormalization,
-//          overflow/underflow handling, final floating-point packing, and
-//          exception flag classification.
+// PURPOSE: Part II of rounding and repack unit (Rnd/Pack) for pipelined FMA.
+//          GRS rounding, post-round renorm, packing, and exception flags.
 //-------------------------------------------------------------------------
 // PARAMETERS:
-// PARAMETER NAME  RANGE           DESCRIPTION             DEFAULT VALUE
-// EXPONENT_WIDTH  1-32            Exponent bit width      8
-// MANTISSA_WIDTH  1-128           Mantissa bit width      23
-// FP_ROUND_MODE   fp_round_mode_e Floating point rounding FP_ROUND_MODE_TIES_TO_EVEN
-//                                 mode
-// EN_FTZ_MODE     BOOL_FALSE/     Enable FTZ mode         BOOL_FALSE
-//                 BOOL_TRUE
+// PARAMETER NAME      RANGE           DESCRIPTION                 DEFAULT VALUE
+// MUL_EXPONENT_WIDTH  1-32            Multiplier exponent width   8
+// MUL_MANTISSA_WIDTH  1-128           Multiplier mantissa width   23
+// ACC_EXPONENT_WIDTH  1-32            Accumulator exponent width  8
+// ACC_MANTISSA_WIDTH  1-128           Accumulator mantissa width  23
+// FP_ROUND_MODE       fp_round_mode_e Floating point rounding     FP_ROUND_MODE_TIES_TO_EVEN
+//                                     mode
+// EN_FTZ_MODE         BOOL_FALSE/     Enable FTZ mode             BOOL_FALSE
+//                     BOOL_TRUE
 //-FHDR--------------------------------------------------------------------
 
 `include "hs_ifr_global.svh"
@@ -49,15 +49,16 @@ module hsf3_rndpack_s2
 import hsf3_typedef_pkg::*;
 import hs_ifr_misc_typedefs_pkg::*;
 #(
-    parameter int             EXPONENT_WIDTH = 8,
-    parameter int             MANTISSA_WIDTH = 23,
-    parameter bool_e          EN_FTZ_MODE    = BOOL_FALSE,
-    parameter fp_round_mode_e FP_ROUND_MODE  = FP_ROUND_MODE_TIES_TO_EVEN,
-    `LP_MODULE int OP_WIDTH       = 1 + EXPONENT_WIDTH + MANTISSA_WIDTH,
-    `LP_MODULE int LZC_WIDTH      = $clog2(MANTISSA_WIDTH + 1 + 1),
-    `LP_MODULE int REXP_WIDTH     = hs_math_basic_pkg::max(EXPONENT_WIDTH, LZC_WIDTH) + 1,
-    `LP_MODULE int REXP_SUM_WIDTH = REXP_WIDTH + 2,
-    `LP_MODULE int EXT_MANT_WIDTH = MANTISSA_WIDTH + 1
+    parameter int             MUL_EXPONENT_WIDTH = 8,
+    parameter int             MUL_MANTISSA_WIDTH = 23,
+    parameter int             ACC_EXPONENT_WIDTH = 8,
+    parameter int             ACC_MANTISSA_WIDTH = 23,
+    parameter bool_e          EN_FTZ_MODE        = BOOL_FALSE,
+    parameter fp_round_mode_e FP_ROUND_MODE      = FP_ROUND_MODE_TIES_TO_EVEN,
+    `LP_MODULE int OP_WIDTH       = hsf3_op_width(ACC_EXPONENT_WIDTH, ACC_MANTISSA_WIDTH),
+    `LP_MODULE int REXP_SUM_WIDTH = hsf3_rexp_sum_width(
+            MUL_EXPONENT_WIDTH, MUL_MANTISSA_WIDTH, ACC_EXPONENT_WIDTH, ACC_MANTISSA_WIDTH),
+    `LP_MODULE int EXT_MANT_WIDTH = ACC_MANTISSA_WIDTH + 1
 )
 (
     // Input from Rnd/Pack S1
@@ -71,10 +72,10 @@ import hs_ifr_misc_typedefs_pkg::*;
     output exception_flags_s                   exception_out
 );
 
-`HSF3_MANTISSA_TYPEDEF(MANTISSA_WIDTH);
-`HSF3_EXPONENT_TYPEDEF(EXPONENT_WIDTH);
-`HSF3_EXT_MANT_TYPEDEF(MANTISSA_WIDTH);
-`HSF3_FP_TYPEDEF(EXPONENT_WIDTH, MANTISSA_WIDTH);
+`HSF3_MANTISSA_TYPEDEF(ACC_MANTISSA_WIDTH);
+`HSF3_EXPONENT_TYPEDEF(ACC_EXPONENT_WIDTH);
+`HSF3_EXT_MANT_TYPEDEF(ACC_MANTISSA_WIDTH);
+`HSF3_FP_TYPEDEF(ACC_EXPONENT_WIDTH, ACC_MANTISSA_WIDTH);
 
 typedef logic signed [REXP_SUM_WIDTH - 1:0] srexp_t;
 
@@ -98,8 +99,8 @@ fp_s                fp_out;
 
 // GRS rounding
 hsf3_grs_round #(
-    .MANTISSA_WIDTH(MANTISSA_WIDTH),
-    .FP_ROUND_MODE (FP_ROUND_MODE )
+    .MANTISSA_WIDTH(ACC_MANTISSA_WIDTH),
+    .FP_ROUND_MODE (FP_ROUND_MODE     )
 )
 grs_round_inst
 (
@@ -114,7 +115,7 @@ grs_round_inst
 always_comb begin : rnd_cout_sel
     if (rnd_cout) begin
         rnd_renorm_exp  = (exp_rnd_in + srexp_t'(1));
-        rnd_renorm_mant = {rnd_cout, rnd_mant[1 +: MANTISSA_WIDTH]};
+        rnd_renorm_mant = {rnd_cout, rnd_mant[1 +: ACC_MANTISSA_WIDTH]};
     end
     else begin
         rnd_renorm_exp  = exp_rnd_in;
@@ -123,7 +124,7 @@ always_comb begin : rnd_cout_sel
 end : rnd_cout_sel
 
 // Hidden bit
-assign hidden_bit      = rnd_renorm_mant[MANTISSA_WIDTH];
+assign hidden_bit      = rnd_renorm_mant[ACC_MANTISSA_WIDTH];
 
 // Compare the full exponent before truncating it for packing.
 assign finite_overflow = hidden_bit &&
@@ -146,8 +147,8 @@ end : g_ftz_udfl
 always_comb begin : out_mux
     if (flags_in.result_pass) begin
         fp_out.sign     = flags_in.result_sign;
-        fp_out.exp      = exp_rnd_in[EXPONENT_WIDTH - 1:0];
-        fp_out.mantissa = mant_pre_rnd_in[MANTISSA_WIDTH - 1:0];
+        fp_out.exp      = exp_rnd_in[ACC_EXPONENT_WIDTH - 1:0];
+        fp_out.mantissa = mant_pre_rnd_in[ACC_MANTISSA_WIDTH - 1:0];
     end
     else if (flags_in.exact_zero) begin
         fp_out.sign     = (FP_ROUND_MODE == FP_ROUND_MODE_TOWARD_NEGATIVE);
@@ -167,8 +168,8 @@ always_comb begin : out_mux
     else begin
         fp_out.sign     = flags_in.result_sign;
         fp_out.exp      = (EN_FTZ_MODE == BOOL_TRUE || hidden_bit) ?
-            rnd_renorm_exp[EXPONENT_WIDTH - 1:0] : '0;
-        fp_out.mantissa = rnd_renorm_mant[MANTISSA_WIDTH - 1:0];
+            rnd_renorm_exp[ACC_EXPONENT_WIDTH - 1:0] : '0;
+        fp_out.mantissa = rnd_renorm_mant[ACC_MANTISSA_WIDTH - 1:0];
     end
 end : out_mux
 

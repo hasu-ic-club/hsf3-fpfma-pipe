@@ -26,8 +26,6 @@
 //-------------------------------------------------------------------------
 // PARAMETERS:
 // PARAMETER NAME  RANGE           DESCRIPTION             DEFAULT VALUE
-// EXPONENT_WIDTH  1-32            Exponent bit width      8
-// SUM_WIDTH
 // MANTISSA_WIDTH  1-128           Mantissa bit width      23
 //-FHDR--------------------------------------------------------------------
 

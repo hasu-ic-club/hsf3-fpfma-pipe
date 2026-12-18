@@ -12,8 +12,8 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 0.2
-// VERSION DESCRIPTION: Add EXTRA_OFFSET parameter for constant offset folding
+// RELEASE VERSION: 0.3
+// VERSION DESCRIPTION: Support dual MUL/ACC exponent bias conversion
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
@@ -21,17 +21,22 @@
 // 0.2        O. Tsusaki    2026/12/15    Add EXTRA_OFFSET parameter to fold
 //                                        downstream constant exponent offset
 //                                        into the bias subtraction
+// 0.3        O. Tsusaki    2026/12/18    Support separate MUL/ACC exponent
+//                                        widths and explicit EXP_SUM_WIDTH for
+//                                        mixed-precision bias conversion
 //-------------------------------------------------------------------------
 // PURPOSE: Exponent summary (signed real exponent) for FMA
 //
 //-------------------------------------------------------------------------
 // PARAMETERS:
-// PARAMETER NAME  RANGE           DESCRIPTION                        DEFAULT VALUE
-// EXPONENT_WIDTH  1-32            Exponent bit width                 8
-// REXP_WIDTH      1-33            Signed real exponent width         9
-// EXTRA_OFFSET    int             Extra signed offset added to       0
-//                                 product exponent (folded into
-//                                 bias subtraction)
+// PARAMETER NAME      RANGE   DESCRIPTION                        DEFAULT VALUE
+// MUL_EXPONENT_WIDTH  1-32    Multiplier exponent bit width      8
+// ACC_EXPONENT_WIDTH  1-32    Accumulator exponent bit width     8
+// REXP_MUL_WIDTH      2-33    Signed multiplier real exp width   9
+// EXP_SUM_WIDTH       4-35    Signed output product exp width    11
+// EXTRA_OFFSET        int     Extra signed offset added to       0
+//                             product exponent (folded into
+//                             bias subtraction)
 //-FHDR--------------------------------------------------------------------
 
 `include "hs_ifr_global.svh"
@@ -45,33 +50,32 @@
 // Exponent summary (signed real exponent) for FMA
 module hsf3_exp_sum
 #(
-    parameter  int EXPONENT_WIDTH = 8,
-    parameter  int REXP_WIDTH     = 9,
-    parameter  int EXTRA_OFFSET   = 0,
-    `LP_MODULE int EXP_SUM_WIDTH  = REXP_WIDTH + 2
+    parameter int MUL_EXPONENT_WIDTH = 8,
+    parameter int ACC_EXPONENT_WIDTH = 8,
+    parameter int REXP_MUL_WIDTH     = 9,
+    parameter int EXP_SUM_WIDTH      = 11,
+    parameter int EXTRA_OFFSET       = 0
 )
 (
-    input  logic signed [REXP_WIDTH - 1:0]    rexp_a_in,
-    input  logic signed [REXP_WIDTH - 1:0]    rexp_b_in,
+    input  logic signed [REXP_MUL_WIDTH - 1:0] rexp_a_in,
+    input  logic signed [REXP_MUL_WIDTH - 1:0] rexp_b_in,
 
-    output logic signed [EXP_SUM_WIDTH - 1:0] prod_exp
+    output logic signed [EXP_SUM_WIDTH - 1:0]  prod_exp
 );
 
+typedef logic signed [REXP_MUL_WIDTH:0]    mul_sum_t;
 typedef logic signed [EXP_SUM_WIDTH - 1:0] sexp_t;
 
-sexp_t offset;      // Constant offset
+// Convert product exponent from MUL bias space to ACC bias space with folded anchor offset:
+//   prod_exp = (rexp_a - MUL_BIAS) + (rexp_b - MUL_BIAS) + ACC_BIAS + EXTRA_OFFSET
+//            = (rexp_a + rexp_b) - (2 * MUL_BIAS - ACC_BIAS - EXTRA_OFFSET)
+localparam sexp_t MUL_BIAS     = (sexp_t'(1) << (MUL_EXPONENT_WIDTH - 1)) - sexp_t'(1);
+localparam sexp_t ACC_BIAS     = (sexp_t'(1) << (ACC_EXPONENT_WIDTH - 1)) - sexp_t'(1);
+localparam sexp_t CONST_OFFSET = (MUL_BIAS <<< 1) - ACC_BIAS - sexp_t'(EXTRA_OFFSET);
 
-sexp_t rexp_a;
-sexp_t rexp_b;
-sexp_t prod_exp_int;
+mul_sum_t rexp_ab_sum;
 
-// Extend the signed exponent
-assign offset       = sexp_t'((1 << (EXPONENT_WIDTH - 1)) - 1) - sexp_t'(EXTRA_OFFSET);
-assign rexp_a       = sexp_t'(rexp_a_in);
-assign rexp_b       = sexp_t'(rexp_b_in);
-
-// Product exponent = expA + expB - (bias - EXTRA_OFFSET)
-assign prod_exp_int = rexp_a + rexp_b - offset;
-assign prod_exp     = prod_exp_int;
+assign rexp_ab_sum = mul_sum_t'(rexp_a_in) + mul_sum_t'(rexp_b_in);
+assign prod_exp    = sexp_t'(rexp_ab_sum) - CONST_OFFSET;
 
 endmodule : hsf3_exp_sum

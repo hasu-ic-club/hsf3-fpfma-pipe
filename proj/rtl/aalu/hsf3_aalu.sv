@@ -12,8 +12,8 @@
 // AUTHOR:    Onodera Tsusaki
 // EMAIL:     apertureelectronic@outlook.com
 //-------------------------------------------------------------------------
-// RELEASE VERSION: 2.0
-// VERSION DESCRIPTION: Introduce multi-stage AALU architecture
+// RELEASE VERSION: 2.1
+// VERSION DESCRIPTION: Support mixed MUL/ACC precision
 //-------------------------------------------------------------------------
 // RELEASES:
 // VERSION    AUTHOR        RELEASE DATE  DESCRIPTION
@@ -38,29 +38,21 @@
 //                                          operand C and product. New architecture
 //                                          only needs C to align, and it's already
 //                                          aligned in stage II (MALU).
-// 2.0        O. Tsusaki    2026/12/15    Introduce multi-stage AALU architecture.
-//                                        We divided the AALU into 2 stages, S1 and S2.
-//                                        S1 performs the lower-part dual addition/
-//                                         subtraction, negation detection, lower-part
-//                                         mantissa selection (with bypass mux), and
-//                                         result sign resolution.
-//                                        S2 resolves the upper-part increment/decrement
-//                                         from the lower-part carry/sign control and
-//                                         assembles the full mantissa sum output.
-//                                        Internal signals are exported as S1 and S2 interfaces:
-//                                        - For better performance, user can insert
-//                                          a pipeline slice between S1 and S2 interfaces.
-//                                        - For lower DFF usage or shorter latency,
-//                                          user can connect S1 and S2 interfaces
-//                                          name-by-name directly.
+// 2.0        O. Tsusaki    2026/12/15    Split AALU into S1 (lower dual add/sub
+//                                        and sign/bypass) and S2 (upper inc/dec
+//                                        and sum assembly) with optional intra-stage
+//                                        slice ports.
+// 2.1        O. Tsusaki    2026/12/18    Support separate MUL/ACC precision widths
 //-------------------------------------------------------------------------
 // PURPOSE: Adder arithmetic logic unit (stage) for pipelined FMA
 //
 //-------------------------------------------------------------------------
 // PARAMETERS:
-// PARAMETER NAME  RANGE           DESCRIPTION             DEFAULT VALUE
-// EXPONENT_WIDTH  1-32            Exponent bit width      8
-// MANTISSA_WIDTH  1-128           Mantissa bit width      23
+// PARAMETER NAME      RANGE   DESCRIPTION                 DEFAULT VALUE
+// MUL_EXPONENT_WIDTH  1-32    Multiplier exponent width   8
+// MUL_MANTISSA_WIDTH  1-128   Multiplier mantissa width   23
+// ACC_EXPONENT_WIDTH  1-32    Accumulator exponent width  8
+// ACC_MANTISSA_WIDTH  1-128   Accumulator mantissa width  23
 //-FHDR--------------------------------------------------------------------
 
 `include "hs_ifr_global.svh"
@@ -76,18 +68,18 @@
 module hsf3_aalu
 import hsf3_typedef_pkg::*;
 #(
-    parameter int             EXPONENT_WIDTH = 8,
-    parameter int             MANTISSA_WIDTH = 23,
-    `LP_MODULE int LZC_WIDTH        = $clog2(MANTISSA_WIDTH + 1 + 1),
-    `LP_MODULE int REXP_WIDTH       = hs_math_basic_pkg::max(EXPONENT_WIDTH, LZC_WIDTH) + 1,
-    `LP_MODULE int REXP_SUM_WIDTH   = REXP_WIDTH + 2,
-    `LP_MODULE int FULL_PROD_WIDTH  = MANTISSA_WIDTH * 2 + 2,
-    `LP_MODULE int PROD_GUARD_PAD   = (MANTISSA_WIDTH == 1) ? 1 : 0,   // Only needed when M = 1
-    `LP_MODULE int ADD_LOW_WIDTH    = FULL_PROD_WIDTH + PROD_GUARD_PAD,
-    `LP_MODULE int ADD_HIGH_WIDTH   = MANTISSA_WIDTH + 3,
-    `LP_MODULE int ALIGNED_WIDTH    = ADD_LOW_WIDTH + ADD_HIGH_WIDTH,
-    `LP_MODULE int SUM_LOW_WIDTH    = ADD_LOW_WIDTH + 1,
-    `LP_MODULE int SUM_WIDTH        = ALIGNED_WIDTH + 1
+    parameter int             MUL_EXPONENT_WIDTH = 8,
+    parameter int             MUL_MANTISSA_WIDTH = 23,
+    parameter int             ACC_EXPONENT_WIDTH = 8,
+    parameter int             ACC_MANTISSA_WIDTH = 23,
+    `LP_MODULE int REXP_SUM_WIDTH  = hsf3_rexp_sum_width(
+            MUL_EXPONENT_WIDTH, MUL_MANTISSA_WIDTH, ACC_EXPONENT_WIDTH, ACC_MANTISSA_WIDTH),
+    `LP_MODULE int FULL_PROD_WIDTH = hsf3_full_prod_width(MUL_MANTISSA_WIDTH),
+    `LP_MODULE int ADD_LOW_WIDTH   = hsf3_add_low_width(MUL_MANTISSA_WIDTH, ACC_MANTISSA_WIDTH),
+    `LP_MODULE int ADD_HIGH_WIDTH  = hsf3_add_high_width(ACC_MANTISSA_WIDTH),
+    `LP_MODULE int ALIGNED_WIDTH   = hsf3_aligned_width(MUL_MANTISSA_WIDTH, ACC_MANTISSA_WIDTH),
+    `LP_MODULE int SUM_LOW_WIDTH   = ADD_LOW_WIDTH + 1,
+    `LP_MODULE int SUM_WIDTH       = hsf3_sum_width(MUL_MANTISSA_WIDTH, ACC_MANTISSA_WIDTH)
 )
 (
     // Input from MALU
@@ -115,8 +107,10 @@ import hsf3_typedef_pkg::*;
 );
 
 hsf3_aalu_s1 #(
-    .EXPONENT_WIDTH(EXPONENT_WIDTH),
-    .MANTISSA_WIDTH(MANTISSA_WIDTH)
+    .MUL_EXPONENT_WIDTH(MUL_EXPONENT_WIDTH),
+    .MUL_MANTISSA_WIDTH(MUL_MANTISSA_WIDTH),
+    .ACC_EXPONENT_WIDTH(ACC_EXPONENT_WIDTH),
+    .ACC_MANTISSA_WIDTH(ACC_MANTISSA_WIDTH)
 )
 aalu_s1_inst
 (
@@ -131,8 +125,10 @@ aalu_s1_inst
 );
 
 hsf3_aalu_s2 #(
-    .EXPONENT_WIDTH(EXPONENT_WIDTH),
-    .MANTISSA_WIDTH(MANTISSA_WIDTH)
+    .MUL_EXPONENT_WIDTH(MUL_EXPONENT_WIDTH),
+    .MUL_MANTISSA_WIDTH(MUL_MANTISSA_WIDTH),
+    .ACC_EXPONENT_WIDTH(ACC_EXPONENT_WIDTH),
+    .ACC_MANTISSA_WIDTH(ACC_MANTISSA_WIDTH)
 )
 aalu_s2_inst
 (
